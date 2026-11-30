@@ -22,6 +22,7 @@
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "eval:sessions": "tsx scripts/eval-sessions.ts",
+    "eval:context": "tsx scripts/eval-context.ts",
     "index-sessions": "tsx scripts/index-sessions.ts"
   },
   "dependencies": {

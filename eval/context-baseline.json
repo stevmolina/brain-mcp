@@ -1,0 +1,8 @@
+{
+  "note": "Floor for the context tool on the private test set (112 questions, stevmolina/brain evals/context/questions.jsonl, loaded into brain_mcp.context_eval_cases). Scores of origin/main db3641c on the brains of 2026-11-30. Raise these when a change scores higher; never lower them to pass. tolerance absorbs drift: brains and chats keep changing.",
+  "tolerance": 0.03,
+  "floor": { "hit": 0.652, "mrr": 0.041, "stale": 0.036 },
+  "history": [
+    { "step": "baseline: origin/main db3641c", "hit": 0.652, "mrr": 0.041, "stale": 0.036, "wrong_brain": 0.18, "live_check": 0.21, "mean_chars": 5381 }
+  ]
+}

@@ -31,7 +31,8 @@ export function sessionsDb(): pg.Pool {
       query_timeout: Number(process.env.SESSIONS_QUERY_TIMEOUT_MS || 60_000),
       // The same limit on the server, so a query the client gave up on stops too.
       statement_timeout: Number(process.env.SESSIONS_QUERY_TIMEOUT_MS || 60_000),
-      connectionTimeoutMillis: 10_000,
+      // A far database (an eval run from a laptop) can need longer.
+      connectionTimeoutMillis: Number(process.env.SESSIONS_CONNECT_TIMEOUT_MS || 10_000),
     });
     pool.on('error', (err) => {
       console.error(JSON.stringify({ level: 'error', at: 'pg.sessions', message: err.message }));
