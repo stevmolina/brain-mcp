@@ -250,7 +250,7 @@ export async function chooseBrains(
   personal?: () => Promise<BrainRow | null>,
 ): Promise<{ brains: BrainRow[]; how: 'cwd' | 'alias' | 'search' | 'none' }> {
   const hint = brainHint(cwd, repo);
-  const fromFolder = hint ? await brainFromHint(reachable, hint, personal) : null;
+  const fromFolder = hint ? await brainFromHint(reachable, hint, cwd, personal) : null;
   // With a folder hint the path is not searched for names: every folder under
   // the Resorsi tree says "resorsi" without being about it.
   const haystack = ` ${question} ${hint ? '' : (cwd ?? '')} `.toLowerCase();
@@ -273,8 +273,12 @@ export async function chooseBrains(
   return ranked.length ? { brains: ranked, how: 'search' } : { brains: [], how: 'none' };
 }
 
-async function brainFromHint(reachable: BrainRow[], hint: NonNullable<BrainHint>, personal?: () => Promise<BrainRow | null>): Promise<BrainRow | null> {
-  if (hint.kind === 'personal') return (await personal?.()) ?? null;
+async function brainFromHint(reachable: BrainRow[], hint: NonNullable<BrainHint>, cwd: string | undefined, personal?: () => Promise<BrainRow | null>): Promise<BrainRow | null> {
+  if (hint.kind === 'personal') {
+    // A folder named after a brain (not the org-wide one, whose name is in every path) picks that brain.
+    const byPath = cwd ? reachable.find((b) => !isOrgBrain(b) && brainNames(b).some((n) => mentions(` ${cwd.toLowerCase()} `, n))) : null;
+    return byPath ?? (await personal?.()) ?? null;
+  }
   if (hint.kind === 'brain') return reachable.find((b) => b.id.toLowerCase() === hint.id) ?? null;
   return reachable.find((b) => brainNames(b).some((n) => n === hint.name || hint.name.includes(n))) ?? null;
 }
