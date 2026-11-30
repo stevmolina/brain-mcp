@@ -117,3 +117,47 @@ jobs:
         run: |
           schema="brain_mcp_ci_$(cat src/sessions/clean.ts src/sessions/search-index.ts | sha256sum | cut -c1-12)"
           pnpm -s eval:sessions --schema "$schema" --build --systems keyword,hybrid --check eval/sessions-baseline.json --prune-ci 7
+
+  # Scores the `context` tool on the real, private test set
+  # (brain_mcp.context_eval_cases in the sessions database; source of truth is
+  # a private brain file) against the live brain data, and fails when the hit
+  # rate or MRR drops below, or the stale rate rises above, the floor in
+  # eval/context-baseline.json. Read-only: the script sets both database
+  # sessions read-only. Prints aggregate numbers only: this repo is public, so
+  # no question or context text reaches the log. Fork pull requests get no
+  # secrets and skip it.
+  context-eval:
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    concurrency:
+      group: context-eval-${{ github.ref }}
+      cancel-in-progress: true
+    env:
+      DATABASE_URL: ${{ secrets.CONTEXT_EVAL_DATABASE_URL }}
+      SESSIONS_DATABASE_URL: ${{ secrets.CONTEXT_EVAL_SESSIONS_DATABASE_URL }}
+      SESSIONS_CONNECT_TIMEOUT_MS: "30000"
+      GITHUB_APP_ID: ${{ secrets.CONTEXT_EVAL_GITHUB_APP_ID }}
+      GITHUB_APP_PRIVATE_KEY_B64: ${{ secrets.CONTEXT_EVAL_GITHUB_APP_PRIVATE_KEY_B64 }}
+      MODEL_DIR: ${{ github.workspace }}/.models
+      MCP_RESOURCE_URL: https://brain.mcpbox.dev/mcp
+      AUTHKIT_ISSUER: https://navigable-desert-09-staging.authkit.app
+      WORKOS_API_KEY: ci-placeholder
+      WORKOS_CLIENT_ID: ci-placeholder
+      GITHUB_WEBHOOK_SECRET: ci-placeholder
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/cache@v4
+        with:
+          path: .models
+          key: embed-model-multilingual-e5-small-q8
+      - name: Score context
+        run: pnpm -s eval:context --check eval/context-baseline.json

@@ -298,6 +298,22 @@ the `eval` CI job builds a scratch index (`brain_mcp_ci_<hash of the indexing
 code>`) and fails a pull request that scores below it. Raise the floor when a
 change scores higher; never lower it to pass.
 
+`pnpm eval:context` scores the `context` tool the same way, on real questions
+agents asked (or got wrong), each with the folder it was asked from and
+patterns the right answer must and must not contain. Per case: hit (every
+`must` pattern appears), rank of the answering line (MRR, counted in fact
+lines, so scaffolding does not count), stale (a `must_not` pattern appears),
+whether a live-state question was told to check live, whether the right brain
+was picked, and the budget used. The source of truth is a private brain file
+(`stevmolina/brain` `evals/context/questions.jsonl`); `--load <file> --owner
+<id>` copies it into `brain_mcp.context_eval_cases`. The script calls
+`buildContext` from the checkout against the live data, with both database
+sessions set read-only, and prints aggregates only unless `--verbose`
+(`--dump file.json` keeps the per-case text locally). `eval/context-baseline.json`
+holds the floor; the `context-eval` CI job fails a pull request below it.
+From a laptop, set `SESSIONS_CONNECT_TIMEOUT_MS=40000`: the sessions
+database is far away.
+
 ## Running
 
 Secrets live in Doppler project `brain-mcp`, configs `dev` and `prd`. Never write
