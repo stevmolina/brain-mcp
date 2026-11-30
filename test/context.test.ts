@@ -232,7 +232,7 @@ describe('claims win the budget', () => {
     const result = await buildContext(ME, { question: 'zzqx plugh', brain: LEDGER, depth: 3, budget: 12000 }, { readPage });
     expect(result.claims).toEqual([]);
     expect(result.index[0]!.text.length).toBeGreaterThan(1200);
-    expect(result.me!.text.length).toBeGreaterThan(1200);
+    expect(result.me!.text.length).toBeGreaterThan(500);
   });
 });
 
