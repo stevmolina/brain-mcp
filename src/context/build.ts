@@ -20,6 +20,7 @@ import { sessionsEnabled } from '../sessions/db.js';
 import { sessionsForQuestion, type SessionSummary } from '../sessions/store.js';
 import { toClaimView } from '../tools/shared.js';
 import type { BrainRow, ClaimView } from '../types.js';
+import { brainHint, expandQuestion, isOrgBrain, liveCheckLine, type BrainHint } from './hints.js';
 import { readBrainPage, type BrainPage, type PageReader } from './pages.js';
 
 export const CONTEXT_HEADER =
@@ -29,6 +30,8 @@ export interface ContextInput {
   question: string;
   brain?: string;
   cwd?: string;
+  /** The repo the agent works in: `owner/name` or a client or project name. */
+  repo?: string;
   budget?: number;
   depth?: number;
 }
@@ -42,7 +45,7 @@ export interface ContextResult {
   question: string;
   header: string;
   brains: string[];
-  brain_choice: 'explicit' | 'alias' | 'search' | 'none';
+  brain_choice: 'explicit' | 'cwd' | 'alias' | 'search' | 'none';
   budget: number;
   used: number;
   depth: number;
@@ -64,6 +67,8 @@ export interface ContextDeps {
 const DEFAULT_BUDGET = 6000;
 /** The most a me card or an index may take when claims matched (at least a tenth of the budget). */
 const PAGE_CAP = 1200;
+/** The me card is a few lines: it names the person, the brands and the clients. */
+const ME_CARD_CAP = 700;
 /** Repo names too generic to pick a brain from a question by themselves. */
 const GENERIC_NAMES = new Set(['brain', 'brains', 'knowledge', 'notes', 'wiki', 'docs', 'memory']);
 
@@ -77,7 +82,8 @@ export async function buildContext(userId: string, input: ContextInput, deps: Co
   const reachable = input.brain ? null : await accessibleBrains(userId);
   const { brains, how } = input.brain
     ? { brains: [await requireBrain(userId, input.brain)], how: 'explicit' as const }
-    : await chooseBrains(reachable!, question, input.cwd);
+    : await chooseBrains(reachable!, question, input.cwd, input.repo, async () => personalBrain(userId, reachable!));
+  const cwdFirst = how === 'cwd';
 
   const shown = question.length > 200 ? `${question.slice(0, 200)}...` : question;
   const parts: string[] = [`# Context for: ${shown}`, CONTEXT_HEADER];
@@ -123,37 +129,56 @@ export async function buildContext(userId: string, input: ContextInput, deps: Co
       }
     }
   }
-  const pageCap = hits.length ? Math.max(PAGE_CAP, Math.floor(budget * 0.1)) : Infinity;
-
-  // Level 1: the caller's own me card, from a personal brain they own.
-  result.stopped_at = 1;
-  const personal = await personalBrain(userId, reachable ?? (await accessibleBrains(userId)));
-  if (personal) {
-    const page = await readPage(personal, resolveProfile(personal.profile).meCard!).catch(() => null);
-    if (page) {
-      const head = `\n## Me card (${personal.id} ${page.path}, updated ${page.updated_at ?? 'undated'})\n`;
-      const trimmed = trimPage(page.text, Math.min(Math.floor(budget * 0.25), pageCap, room()) - head.length - 1);
-      if (trimmed.text) {
-        result.me = { ...page, brain: personal.id, text: trimmed.text, truncated: trimmed.truncated };
-        add(head + trimmed.text);
-      }
+  // Other names for the same thing (Gemini is Antigravity) find rows the question's own words miss.
+  const expanded = depth >= 3 ? expandQuestion(question) : null;
+  if (expanded) {
+    const seen = new Set(hits.map((h) => h.id));
+    for (const hit of await searchClaims(ids, expanded, { limit: 20, registers })) {
+      if (!seen.has(hit.id) && hits.length < 25) hits.push(hit);
     }
   }
-  if (depth < 2) return finish('depth');
-  if (room() < 200) return finish('budget');
+  const pageCap = hits.length ? Math.max(PAGE_CAP, Math.floor(budget * 0.1)) : Infinity;
 
-  // Level 2: each target brain's index page, sharing a fifth of the budget.
-  result.stopped_at = 2;
-  for (const brain of brains) {
+  // Level 1: the caller's own me card, from a personal brain they own. Kept
+  // to a few lines: who Steven is rarely answers the question.
+  result.stopped_at = 1;
+  const addMe = async () => {
+    const personal = await personalBrain(userId, reachable ?? (await accessibleBrains(userId)));
+    if (!personal) return;
+    const page = await readPage(personal, resolveProfile(personal.profile).meCard!).catch(() => null);
+    if (!page) return;
+    const head = `\n## Me card (${personal.id} ${page.path}, updated ${page.updated_at ?? 'undated'})\n`;
+    const trimmed = trimPage(page.text, Math.min(ME_CARD_CAP, Math.floor(budget * 0.25), pageCap, room()) - head.length - 1);
+    if (!trimmed.text) return;
+    result.me = { ...page, brain: personal.id, text: trimmed.text, truncated: trimmed.truncated };
+    add(head + trimmed.text);
+  };
+  // Level 2: each target brain's index page. The brain the folder points at
+  // goes first and gets the larger share.
+  const addIndex = async (brain: BrainRow, share: number) => {
+    // The org-wide brain's index is noise unless the question is about it.
+    if (isOrgBrain(brain) && !mentions(` ${question.toLowerCase()} `, brain.repo_name.toLowerCase().split('-')[0]!)) return;
     const path = resolveProfile(brain.profile).indexPage;
     const page = await readPage(brain, path).catch(() => null);
-    if (!page) continue;
+    if (!page) return;
     const head = `\n## Index of ${brain.id} (${page.path}, updated ${page.updated_at ?? 'undated'})\n`;
-    const share = Math.floor((budget * 0.2) / brains.length);
     const trimmed = trimPage(page.text, Math.min(share, pageCap, room() - 100) - head.length - 1);
-    if (!trimmed.text) continue;
+    if (!trimmed.text) return;
     result.index.push({ ...page, brain: brain.id, text: trimmed.text, truncated: trimmed.truncated });
     add(head + trimmed.text);
+  };
+  const shareFor = (i: number) => Math.floor(budget * (cwdFirst ? (i === 0 ? 0.3 : 0.1) : 0.2 / brains.length));
+  if (depth < 2) {
+    await addMe();
+    return finish('depth');
+  }
+  if (cwdFirst) await addIndex(brains[0]!, shareFor(0));
+  await addMe();
+  if (room() < 200) return finish('budget');
+  result.stopped_at = 2;
+  for (const [i, brain] of brains.entries()) {
+    if (cwdFirst && i === 0) continue;
+    await addIndex(brain, shareFor(i));
   }
   if (depth < 3) return finish('depth');
   if (room() < 200) return finish('budget');
@@ -174,7 +199,12 @@ export async function buildContext(userId: string, input: ContextInput, deps: Co
     lines.push(line);
     used += line.length + 1;
   }
-  parts.push(`\n## Claims (${result.claims.length} of ${hits.length} found)`, ...(lines.length ? lines : ['No matching claims.']));
+  parts.push(
+    `\n## Claims (${result.claims.length} of ${hits.length} found)`,
+    ...(lines.length ? lines : ['Nothing in the brain matches this question. Say so, then look in Slack, the repo or the board; do not guess.']),
+  );
+  const live = liveCheckLine(question);
+  if (live) parts.push(live);
   const strict = result.claims.filter((c) => c.match === 'all_words').length;
   if (depth < 4) return finish('depth');
   if (!sessionsEnabled()) return finish('done');
@@ -216,28 +246,49 @@ export async function chooseBrains(
   reachable: BrainRow[],
   question: string,
   cwd?: string,
-): Promise<{ brains: BrainRow[]; how: 'alias' | 'search' | 'none' }> {
-  const haystack = ` ${question} ${cwd ?? ''} `.toLowerCase();
-  const scored = reachable
+  repo?: string,
+  personal?: () => Promise<BrainRow | null>,
+): Promise<{ brains: BrainRow[]; how: 'cwd' | 'alias' | 'search' | 'none' }> {
+  const hint = brainHint(cwd, repo);
+  const fromFolder = hint ? await brainFromHint(reachable, hint, personal) : null;
+  // With a folder hint the path is not searched for names: every folder under
+  // the Resorsi tree says "resorsi" without being about it.
+  const haystack = ` ${question} ${hint ? '' : (cwd ?? '')} `.toLowerCase();
+  const named = reachable
     .map((brain) => {
-      const names = brainNames(brain);
-      const hits = names.filter((name) => mentions(haystack, name));
+      const hits = brainNames(brain).filter((name) => mentions(haystack, name));
       return { brain, score: hits.reduce((sum, name) => sum + name.length, 0) };
     })
     .filter((s) => s.score > 0)
-    .sort((a, b) => b.score - a.score);
-  if (scored.length) return { brains: scored.slice(0, 2).map((s) => s.brain), how: 'alias' };
+    .sort((a, b) => b.score - a.score)
+    .map((s) => s.brain)
+    .filter((b) => b.id !== fromFolder?.id);
+  if (fromFolder) {
+    if (named.length) return { brains: [fromFolder, named[0]!], how: 'cwd' };
+    const best = (await searchedBrains(reachable, question)).find((b) => b.id !== fromFolder.id);
+    return { brains: best ? [fromFolder, best] : [fromFolder], how: 'cwd' };
+  }
+  if (named.length) return { brains: named.slice(0, 2), how: 'alias' };
+  const ranked = await searchedBrains(reachable, question);
+  return ranked.length ? { brains: ranked, how: 'search' } : { brains: [], how: 'none' };
+}
 
+async function brainFromHint(reachable: BrainRow[], hint: NonNullable<BrainHint>, personal?: () => Promise<BrainRow | null>): Promise<BrainRow | null> {
+  if (hint.kind === 'personal') return (await personal?.()) ?? null;
+  if (hint.kind === 'brain') return reachable.find((b) => b.id.toLowerCase() === hint.id) ?? null;
+  return reachable.find((b) => brainNames(b).some((n) => n === hint.name || hint.name.includes(n))) ?? null;
+}
+
+/** The (at most two) brains whose claims match the question best. */
+async function searchedBrains(reachable: BrainRow[], question: string): Promise<BrainRow[]> {
   const hits = await searchClaims(reachable.map((b) => b.id), question, { limit: 30 });
   const score = new Map<string, number>();
   for (const hit of hits) {
     const weight = (hit.covered / Math.max(hit.terms, 1)) * (hit.match === 'all_words' ? 2 : 1);
     score.set(hit.brain_id, (score.get(hit.brain_id) ?? 0) + weight);
   }
-  const ranked = [...score.entries()].sort((a, b) => b[1] - a[1]).slice(0, 2);
-  if (!ranked.length) return { brains: [], how: 'none' };
   const byId = new Map(reachable.map((b) => [b.id, b]));
-  return { brains: ranked.map(([id]) => byId.get(id)!), how: 'search' };
+  return [...score.entries()].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([id]) => byId.get(id)!);
 }
 
 function brainNames(brain: BrainRow): string[] {
@@ -297,10 +348,17 @@ function claimLine(view: ClaimView, showBrain: boolean): string {
       : 'undated';
   const where = `${showBrain ? `${view.brain} ` : ''}${view.page}:${view.line}`;
   const some = view.match === 'any_words' ? `, some words ${view.coverage}` : '';
+  const old = ageDays(view.verified_at ?? view.page_updated_at);
+  const stale = old !== null && old > 30 ? `, updated ${(view.verified_at ?? view.page_updated_at)!.slice(0, 10)}, may be stale` : '';
   const authority = view.authority ? `, ${view.authority}` : '';
   const flat = view.text.replace(/\s+/g, ' ');
   const text = flat.length > CLAIM_LINE_MAX ? `${flat.slice(0, CLAIM_LINE_MAX)} ... [cut: get_claim for the rest]` : flat;
-  return `- ${text} [${date}${authority}; ${where}${some}; ${view.id.slice(0, 12)}]`;
+  return `- ${text} [${date}${authority}${stale}; ${where}${some}; ${view.id.slice(0, 12)}]`;
+}
+
+function ageDays(date: string | null | undefined): number | null {
+  const t = date ? Date.parse(date) : NaN;
+  return Number.isNaN(t) ? null : (Date.now() - t) / 86_400_000;
 }
 
 function sessionLine(chat: SessionSummary): string {
