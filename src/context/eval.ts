@@ -29,6 +29,8 @@ export interface EvalCase {
   page?: string | null;
   live_check?: string | null;
   gap?: string | null;
+  /** Never tuned on: scored in its own row, failures not printed. */
+  holdout?: boolean;
 }
 
 export interface CaseScore {

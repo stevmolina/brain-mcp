@@ -1,8 +1,32 @@
 {
-  "note": "Floor for the context tool on the private test set (112 questions, stevmolina/brain evals/context/questions.jsonl, loaded into brain_mcp.context_eval_cases). Scores of origin/main db3641c on the brains of 2026-11-30. Raise these when a change scores higher; never lower them to pass. tolerance absorbs drift: brains and chats keep changing.",
+  "note": "Floor for the context tool on the private test set (133 questions, 7 held out, stevmolina/brain evals/context/questions.jsonl, loaded into brain_mcp.context_eval_cases). Scores of origin/main d2efaac on the brains of 2026-12-02. Raise these when a change scores higher; never lower them to pass. tolerance absorbs drift: brains and chats keep changing.",
   "tolerance": 0.03,
-  "floor": { "hit": 0.652, "mrr": 0.041, "stale": 0.036 },
+  "floor": {
+    "hit": 0.652,
+    "mrr": 0.041,
+    "stale": 0.036
+  },
   "history": [
-    { "step": "baseline: origin/main db3641c", "hit": 0.652, "mrr": 0.041, "stale": 0.036, "wrong_brain": 0.18, "live_check": 0.21, "mean_chars": 5381 }
+    {
+      "step": "baseline: origin/main db3641c",
+      "hit": 0.652,
+      "mrr": 0.041,
+      "stale": 0.036,
+      "wrong_brain": 0.18,
+      "live_check": 0.21,
+      "mean_chars": 5381
+    },
+    {
+      "step": "round 0: main d2efaac, 133 cases (21 new, 7 held out), brains of 2026-12-02",
+      "hit": 0.669,
+      "mrr": 0.047,
+      "stale": 0.03,
+      "wrong_brain": 0.02,
+      "live_check": 0.57,
+      "mean_chars": 5523,
+      "p50_ms": 1685,
+      "p95_ms": 2990,
+      "note": "times measured from a laptop, so they include the trip to the sessions database; long_multi 0.50, no_answer 0.25"
+    }
   ]
 }

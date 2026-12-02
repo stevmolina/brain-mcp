@@ -13,7 +13,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import { sessionsDb } from './db.js';
-import { readyEmbedder } from './embed.js';
+import { getEmbedder, readyEmbedder } from './embed.js';
 import { indexReady, rankChats, type RankedChat } from './rank.js';
 
 export interface Turn {
@@ -287,27 +287,41 @@ function rankedSummary(hit: RankedChat & { row: SummaryRow }): SessionSummary {
  * rank.ts) once it holds the caller's chats; until then, the older word
  * search below. Owner-filtered like every read here.
  */
+/** What a chat search actually did, so a silent downgrade shows up in the result. */
+export interface ChatSearchInfo {
+  /** `index`: keyword + meaning ranking; `legacy`: the old word search (index not ready). */
+  path?: 'index' | 'legacy';
+  /** `used`: the meaning list ran; `off`: turned off by config; `not_loaded`: the model was not ready yet. */
+  meaning?: 'used' | 'off' | 'not_loaded' | 'none';
+}
+
 export async function sessionsForQuestion(
   ownerId: string,
   brainIds: string[],
   question: string,
   limit: number,
+  info: ChatSearchInfo = {},
 ): Promise<SessionSummary[]> {
   if (!brainIds.length || !question.trim()) return [];
   if (await indexReady(sessionsDb(), ownerId)) {
     const withCard = await hasCardColumns();
+    const embedder = readyEmbedder();
+    info.path = 'index';
+    info.meaning = embedder ? 'used' : getEmbedder() ? 'not_loaded' : 'off';
     const ranked = await rankChats<SummaryRow>(sessionsDb(), {
       ownerId,
       question,
       limit,
       brains: brainIds,
-      embedder: readyEmbedder(),
+      embedder,
       // Callers of `context` wait 3 to 4.5 s in all; chats must not eat it.
       timeoutMs: 1_500,
       select: `${summaryColumns(withCard)}, ${withCard ? `left(coalesce(s.card, ''), 400)` : `''`} as snippet`,
     });
     return ranked.map(rankedSummary);
   }
+  info.path = 'legacy';
+  info.meaning = 'none';
   return legacySessionsForQuestion(ownerId, brainIds, question, limit);
 }
 

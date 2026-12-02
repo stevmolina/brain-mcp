@@ -17,7 +17,7 @@ import { accessibleBrains, githubLoginForWorkosUser, isBrainOwner, requireBrain 
 import { resolveProfile } from '../profiles/index.js';
 import { searchClaims, type ClaimHit } from '../search/claims.js';
 import { sessionsEnabled } from '../sessions/db.js';
-import { sessionsForQuestion, type SessionSummary } from '../sessions/store.js';
+import { sessionsForQuestion, type ChatSearchInfo, type SessionSummary } from '../sessions/store.js';
 import { toClaimView } from '../tools/shared.js';
 import type { BrainRow, ClaimView } from '../types.js';
 import { brainHint, expandQuestion, isOrgBrain, liveCheckLine, type BrainHint } from './hints.js';
@@ -56,6 +56,15 @@ export interface ContextResult {
   index: ContextPage[];
   claims: ClaimView[];
   sessions: SessionSummary[];
+  /** Wall time of the whole call, in ms (also logged, and reported by eval:context). */
+  ms: number;
+  /**
+   * Steps that ran in a weaker form than intended, never silently:
+   * `meaning_not_loaded` (the model was not ready, chats ranked by keywords alone),
+   * `meaning_off`, `chats_legacy` (chat index not ready), `chats_timeout`,
+   * `chats_failed`. Empty on a healthy call.
+   */
+  degraded: string[];
   /** The whole result as one block of text, what an agent or a hook injects. */
   text: string;
 }
@@ -73,6 +82,15 @@ const ME_CARD_CAP = 700;
 const GENERIC_NAMES = new Set(['brain', 'brains', 'knowledge', 'notes', 'wiki', 'docs', 'memory']);
 
 export async function buildContext(userId: string, input: ContextInput, deps: ContextDeps = {}): Promise<ContextResult> {
+  const started = performance.now();
+  const result = await buildContextInner(userId, input, deps);
+  const ms = Math.round(performance.now() - started);
+  const out = { ...result, ms };
+  console.log(JSON.stringify({ level: 'info', at: 'context', ms, brains: out.brains.length, used: out.used, stopped_at: out.stopped_at, degraded: out.degraded }));
+  return out;
+}
+
+async function buildContextInner(userId: string, input: ContextInput, deps: ContextDeps): Promise<Omit<ContextResult, 'ms'>> {
   const readPage = deps.readPage ?? readBrainPage;
   const question = input.question.trim();
   const budget = Math.max(1000, Math.min(input.budget ?? DEFAULT_BUDGET, 40_000));
@@ -94,7 +112,8 @@ export async function buildContext(userId: string, input: ContextInput, deps: Co
     used += block.length + 1;
   };
 
-  const result: Omit<ContextResult, 'text' | 'used'> = {
+  const degraded: string[] = [];
+  const result: Omit<ContextResult, 'text' | 'used' | 'ms'> = {
     question,
     header: CONTEXT_HEADER,
     brains: brains.map((b) => b.id),
@@ -107,6 +126,7 @@ export async function buildContext(userId: string, input: ContextInput, deps: Co
     index: [],
     claims: [],
     sessions: [],
+    degraded,
   };
   add(brains.length ? `Brains: ${brains.map((b) => b.id).join(', ')} (chosen by ${how}).` : 'Brains: none matched this question.');
 
@@ -214,7 +234,14 @@ export async function buildContext(userId: string, input: ContextInput, deps: Co
   // Level 4: the caller's own chats in those brains. Never anyone else's.
   result.stopped_at = 4;
   try {
-    const chats = await sessionsForQuestion(userId, ids, stripped || question, 5);
+    const info: ChatSearchInfo = {};
+    const chats = await sessionsForQuestion(userId, ids, stripped || question, 5, info).catch((error) => {
+      degraded.push(/timeout/i.test(String(error)) ? 'chats_timeout' : 'chats_failed');
+      throw error;
+    });
+    if (info.path === 'legacy') degraded.push('chats_legacy');
+    if (info.meaning === 'not_loaded') degraded.push('meaning_not_loaded');
+    if (info.meaning === 'off') degraded.push('meaning_off');
     const chatsHead = '\n## Your chats (private to you)';
     used += chatsHead.length + 1;
     const chatLines: string[] = [];
@@ -226,12 +253,22 @@ export async function buildContext(userId: string, input: ContextInput, deps: Co
       used += line.length + 1;
     }
     if (chatLines.length) parts.push(chatsHead, ...chatLines);
+    if (degraded.length) noteDegraded(`(chat search ran weaker this time: ${degraded.join(', ')}. Ask again if the chat you need is missing.)`);
   } catch (error) {
     console.error(JSON.stringify({ level: 'warn', at: 'context.sessions', message: String(error) }));
+    if (!degraded.length) degraded.push('chats_failed');
+    noteDegraded(`(chat search did not answer this time: ${degraded.join(', ')}. Ask again, or use search_sessions.)`);
   }
   return finish('done');
 
-  function finish(reason: ContextResult['stopped_because']): ContextResult {
+  /** A weaker step is said in the text too, when the budget has room for one line. */
+  function noteDegraded(line: string): void {
+    if (line.length + 1 > room()) return;
+    parts.push(line);
+    used += line.length + 1;
+  }
+
+  function finish(reason: ContextResult['stopped_because']): Omit<ContextResult, 'ms'> {
     const text = parts.join('\n');
     return { ...result, stopped_because: reason, used: text.length, text };
   }

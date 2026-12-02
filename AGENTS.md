@@ -314,6 +314,24 @@ holds the floor; the `context-eval` CI job fails a pull request below it.
 From a laptop, set `SESSIONS_CONNECT_TIMEOUT_MS=40000`: the sessions
 database is far away.
 
+**Every correction becomes a case.** When Steven corrects an agent, or a bot
+finds the wrong chat or page, add a case for that question to the private
+file before fixing it (a long multi-topic question, a first name only, a
+Spanish and English mix, or a question with no answer; about 30% get
+`"holdout": true`). Change one thing behind a switch, rerun `eval:sessions`
+and `eval:context`, keep the change only if its target metric rises and no
+other falls past the tolerance, and check the held-out row stays within 0.03
+of the tuning row. Held-out failures are never printed: do not tune on them.
+
+`context` times itself (`ms` in the result and one log line per call) and
+lists in `degraded` every step that ran weaker than intended (`meaning_not_loaded`,
+`meaning_off`, `chats_legacy`, `chats_timeout`, `chats_failed`); the text says so
+too. `eval:context` prints p50, p95 and the degraded counts. From a laptop the
+times include the trip to the sessions database, so the server's own p95 is
+read from the log line, not from the laptop run. Keep one `MODEL_DIR` for the
+embedding model: two runs downloading it into one folder at once leave a
+half-written file and meaning search silently off.
+
 ## Running
 
 Secrets live in Doppler project `brain-mcp`, configs `dev` and `prd`. Never write
