@@ -1,14 +1,14 @@
 {
-  "note": "Floor for chat search on the private eval set (53 questions with an answer, 6 without). Scores of the shipped version, 2026-11-28. Raise these when a change scores higher; never lower them to pass. tolerance absorbs small drift as old chats keep growing.",
+  "note": "Floor for chat search on the private eval set (53 questions with an answer, 6 without). Scores of the shipped version, 2026-12-03 (PR 36). Raise these when a change scores higher; never lower them to pass. tolerance absorbs small drift as old chats keep growing.",
   "tolerance": 0.03,
   "systems": {
     "hybrid": {
-      "recall@5": 0.718,
-      "MRR@10": 0.805
+      "recall@5": 0.74,
+      "MRR@10": 0.825
     },
     "keyword": {
-      "recall@5": 0.628,
-      "MRR@10": 0.699
+      "recall@5": 0.634,
+      "MRR@10": 0.735
     }
   },
   "history": [
@@ -50,6 +50,12 @@
       "step": "round 1: automated chats emptied, prefix match for rare words (scratch index)",
       "recall@5": 0.74,
       "MRR@10": 0.825
+    },
+    {
+      "step": "round 1 deployed (automated chats emptied, prefix match for rare words)",
+      "recall@5": 0.74,
+      "MRR@10": 0.825,
+      "negatives_empty": "5/6"
     }
   ]
 }
