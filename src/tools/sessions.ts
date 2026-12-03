@@ -29,7 +29,6 @@ import {
   type SessionSummary,
   type ShareView,
 } from '../sessions/store.js';
-import { stripInjected } from '../sessions/clean.js';
 import { appendClaim } from './edits.js';
 import { brainArg, errorResult, handling, textResult, today, ToolRefusal } from './shared.js';
 import { describeWrite, landEdit, structuredWrite } from './write.js';
@@ -76,8 +75,12 @@ function renderShare(share: ShareView): string {
  */
 export function readable(text: string): string {
   if (text.length < 3000) return text;
-  const cleaned = stripInjected(text).trim();
-  if (!cleaned || cleaned.length >= text.length * 0.9) return text;
+  // Only the Pokebots format, where the person's message follows a marker: other markup may be the person's own.
+  const marks = [...text.matchAll(/^[ \t]*---[ \t]*current message[ \t]*---[ \t]*$/gim)];
+  if (!marks.length) return text;
+  const last = marks[marks.length - 1]!;
+  const cleaned = text.slice(last.index! + last[0].length).trim();
+  if (!cleaned) return text;
   return `[${text.length - cleaned.length} characters of pasted instructions left out; pass raw=true to see them]\n${cleaned}`;
 }
 
@@ -174,7 +177,9 @@ export function registerSessionTools(server: ToolRegistrar): void {
           session: {
             ...meta,
             window: { from: opened.window.from, to: next === null ? opened.window.to : next - 1 },
-            turns: opened.turns.filter((_turn, index) => next === null || opened.window.from + index < next),
+            turns: opened.turns
+              .filter((_turn, index) => next === null || opened.window.from + index < next)
+              .map((turn) => (args.raw || turn.role !== 'user' ? turn : { ...turn, text: readable(turn.text) })),
           },
           next_from_turn: next,
         });

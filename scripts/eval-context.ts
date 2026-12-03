@@ -160,7 +160,7 @@ async function main(): Promise<void> {
     timings.push(result.ms);
     for (const d of result.degraded) degradedBy[d] = (degradedBy[d] ?? 0) + 1;
     texts[c.id] = result.text;
-    if (values.verbose && c.holdout) console.log(`${c.id} [held out] ${s.hit ? 'hit' : 'MISS'} (detail hidden: never tune on it)`);
+    if (values.verbose && c.holdout) console.log(`${c.id} [held out] (result hidden: never tune on it)`);
     else if (values.verbose) {
       const tags = [s.hit ? 'hit' : 'MISS', s.stale ? 'STALE' : '', s.live === false ? 'no-live' : '', s.brainChosen === false ? 'wrong-brain' : '']
         .filter(Boolean).join(' ');
@@ -178,10 +178,11 @@ async function main(): Promise<void> {
   console.log(`time per call: p50 ${pct(0.5)} ms, p95 ${pct(0.95)} ms, max ${sorted[sorted.length - 1] ?? 0} ms`);
   console.log(`degraded calls (a step ran weaker, never silent): ${skips === 0 ? '0' : JSON.stringify(degradedBy)}`);
   console.table([row('all', overall), ...groupBy(scores, (s) => s.category).map(([k, a]) => row(k, a))]);
-  const held = new Set(all.filter((c) => c.holdout).map((c) => c.id));
+  const held = new Set(all.filter((c) => c.holdout).map((c) => `${c.owner}:${c.id}`));
   if (held.size) {
-    const tuning = scores.filter((s) => !held.has(s.id));
-    const heldOut = scores.filter((s) => held.has(s.id));
+    const key = (i: number) => `${all[i]!.owner}:${all[i]!.id}`;
+    const tuning = scores.filter((_s, i) => !held.has(key(i)));
+    const heldOut = scores.filter((_s, i) => held.has(key(i)));
     console.log('tuning set vs held-out set (the held-out set is never tuned on; the two should score within 0.03):');
     console.table([row('tuning', aggregate(tuning)), row('held out', aggregate(heldOut))]);
   }

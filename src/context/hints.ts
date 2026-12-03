@@ -36,8 +36,10 @@ const LIVE_CHECKS: Array<[RegExp, string]> = [
 ];
 
 export function liveCheckLine(question: string): string | null {
-  const hit = LIVE_CHECKS.find(([re]) => re.test(question));
-  return hit ? `Check live: ${hit[1]}. A line here says where to look, the live system says what is true.` : null;
+  // A mixed question ("when is the next demo, and is the sync job working?") needs both places.
+  const hits = LIVE_CHECKS.filter(([re]) => re.test(question)).slice(0, 2);
+  if (!hits.length) return null;
+  return `Check live: ${hits.map((h) => h[1]).join('; and ')}. A line here says where to look, the live system says what is true.`;
 }
 
 /** The question plus the other names of anything in it, or null when nothing was added. */

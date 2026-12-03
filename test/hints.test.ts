@@ -20,6 +20,7 @@ describe('context hints', () => {
     expect(liveCheckLine('Is the sync job working?')).toMatch(/Check live: the system itself/);
     expect(liveCheckLine('Has the client confirmed the date yet?')).toMatch(/Check live: Slack, mail/);
     expect(liveCheckLine('When is the next demo?')).toMatch(/Slack, mail/);
+    expect(liveCheckLine('When is the next demo, and is the sync job working?')).toMatch(/Slack, mail[^.]*; and the system itself/);
     expect(liveCheckLine('What is the name of the sync job?')).toBeNull();
   });
 });
