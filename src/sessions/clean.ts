@@ -34,6 +34,9 @@ const SECTION_MARKER = /^[ \t]*---[ \t][^\n]{2,50}[ \t]---[ \t]*$/gm;
 /** A line must be at least this long, and seen in this many chats, to count as pasted. */
 export const BOILERPLATE_MIN_CHARS = 25;
 export const BOILERPLATE_MIN_CHATS = 4;
+/** A first line seen in this many chats marks a chat as machine-written (title and memory writers run hundreds of times). */
+export const AUTOMATED_MIN_CHATS = 30;
+export const AUTOMATED_PREFIX = 'a:';
 
 export function lineKey(line: string): string | null {
   const norm = line.replace(/\s+/g, ' ').trim().toLowerCase();
@@ -116,6 +119,15 @@ export class BoilerplateCounter {
     const out = new Set<string>();
     for (const [key, n] of this.seen) if (n >= minChats) out.add(key);
     return out;
+  }
+
+  /**
+   * Lines so common (`AUTOMATED_MIN_CHATS` chats) that a chat starting with one
+   * was almost surely written by an app, not by the person. Keys come back
+   * prefixed `a:`, so they live in the same set and table as the pasted lines.
+   */
+  automated(): Set<string> {
+    return new Set([...this.result(AUTOMATED_MIN_CHATS)].map((key) => AUTOMATED_PREFIX + key));
   }
 }
 

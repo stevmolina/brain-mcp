@@ -13,7 +13,8 @@
  */
 import { randomBytes } from 'node:crypto';
 import { sessionsDb } from './db.js';
-import { readyEmbedder } from './embed.js';
+import { fuseLists, interleave } from '../search/segments.js';
+import { getEmbedder, readyEmbedder } from './embed.js';
 import { indexReady, rankChats, type RankedChat } from './rank.js';
 
 export interface Turn {
@@ -287,27 +288,65 @@ function rankedSummary(hit: RankedChat & { row: SummaryRow }): SessionSummary {
  * rank.ts) once it holds the caller's chats; until then, the older word
  * search below. Owner-filtered like every read here.
  */
+/** What a chat search actually did, so a silent downgrade shows up in the result. */
+export interface ChatSearchInfo {
+  /** `index`: keyword + meaning ranking; `legacy`: the old word search (index not ready). */
+  path?: 'index' | 'legacy';
+  /** `used`: the meaning list ran; `off`: turned off by config; `not_loaded`: the model was not ready yet. */
+  meaning?: 'used' | 'off' | 'not_loaded' | 'none';
+  /** Some of the per-topic searches failed or timed out; the rest were fused. */
+  partial?: boolean;
+}
+
 export async function sessionsForQuestion(
   ownerId: string,
   brainIds: string[],
   question: string,
   limit: number,
+  info: ChatSearchInfo = {},
+  topics: string[] = [],
 ): Promise<SessionSummary[]> {
   if (!brainIds.length || !question.trim()) return [];
   if (await indexReady(sessionsDb(), ownerId)) {
     const withCard = await hasCardColumns();
-    const ranked = await rankChats<SummaryRow>(sessionsDb(), {
-      ownerId,
-      question,
-      limit,
-      brains: brainIds,
-      embedder: readyEmbedder(),
-      // Callers of `context` wait 3 to 4.5 s in all; chats must not eat it.
-      timeoutMs: 1_500,
-      select: `${summaryColumns(withCard)}, ${withCard ? `left(coalesce(s.card, ''), 400)` : `''`} as snippet`,
-    });
-    return ranked.map(rankedSummary);
+    const embedder = readyEmbedder();
+    info.path = 'index';
+    info.meaning = embedder ? 'used' : getEmbedder() ? 'not_loaded' : 'off';
+    const rank = (q: string, n: number) =>
+      rankChats<SummaryRow>(sessionsDb(), {
+        ownerId,
+        question: q,
+        limit: n,
+        brains: brainIds,
+        embedder,
+        // Callers of `context` wait 3 to 4.5 s in all; chats must not eat it.
+        timeoutMs: Number(process.env.CONTEXT_CHAT_TIMEOUT_MS) || 1_500,
+        select: `${summaryColumns(withCard)}, ${withCard ? `left(coalesce(s.card, ''), 400)` : `''`} as snippet`,
+      });
+    if (topics.length >= 2) {
+      // A long question with several topics: the whole question and each topic
+      // are ranked on their own, then fused so every topic finds its chat.
+      // One slow topic must not cost the others: fuse the lists that came back.
+      const settled = await Promise.allSettled([rank(question, limit * 2), ...topics.map((t) => rank(t, limit))]);
+      const lists = settled.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+      // The first search is the whole question; the quota below is for the topic searches only.
+      const topicLists = settled.slice(1).flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+      if (!lists.length) throw (settled[0] as PromiseRejectedResult).reason;
+      if (lists.length < settled.length) info.partial = true;
+      const key = (c: { source: string; id: string }) => `${c.source}:${c.id}`;
+      const fused = fuseLists(lists, key);
+      // Each topic keeps its two best chats, even when another topic's chats
+      // fuse higher; the rest of the room goes to the best fused chats.
+      const kept = new Set(interleave(topicLists.map((l) => l.slice(0, 2)), key).map(key));
+      const room = limit + topics.length;
+      const picked = new Set(fused.slice(0, limit).map(key));
+      for (const id of kept) if (picked.size < room) picked.add(id);
+      return fused.filter((c) => picked.has(key(c))).map(rankedSummary);
+    }
+    return (await rank(question, limit)).map(rankedSummary);
   }
+  info.path = 'legacy';
+  info.meaning = 'none';
   return legacySessionsForQuestion(ownerId, brainIds, question, limit);
 }
 

@@ -99,6 +99,25 @@ brain named in the question or `cwd` by a profile alias or its repo name, else
 the brains whose claims match best. At most two. Never a brain outside
 `accessibleBrains`.
 
+**Long questions are split by topic** (`src/search/segments.ts`: sentences,
+commas, "and", "y"; a part needs two words that are not filler; `CONTEXT_SPLIT=off`
+turns it off). Claims and chats are searched for the whole question and for each
+topic and fused: exact whole-question matches first, then one hit per topic in
+turn. Each topic keeps its two best chats, a two-word topic must match both
+words, and several topics never stop early as "answered". Claims that cover
+under 40% of a question of 6+ words are dropped (`CONTEXT_MIN_COVER`, 0 turns
+it off), so a question about something the brain does not hold says "Nothing
+in the brain matches". A claim that answers a long question with only 3 of its
+9 words is lost to this cut: the trade was measured on the private set.
+
+**Answers come first.** The text is the header, the brains line, claims, chats,
+then the index and the me card (`CONTEXT_ORDER=pages-first` restores the old
+order). The first three chats carry their card, later ones a short excerpt.
+Long questions keep 30% of the budget for chats. A page is cut at the end of a
+section, never right after a heading. A live-state question ("is it working",
+"has it been confirmed yet", "when is the next demo") gets a line that says
+which system to check (`src/context/hints.ts`).
+
 When claims matched, the me card and the index are cut to a short head (1,200
 characters, or a tenth of the budget when that is more) so claims get most of
 the budget; with no match they keep their full share. A claim row over 700
@@ -253,6 +272,14 @@ sync writes them again. Bumping `INDEX_VERSION` does that on deploy.
   keeps what follows its last `--- current message ---`; tagged blocks go,
   except `<user_query>`-style wrappers, which are unwrapped; a line found in 4+
   of the same person's chats is pasted text and goes too.
+- **Automated chats are empty shells.** A chat of 3 turns or fewer whose first
+  line is pasted into 30 or more chats (a title writer, a memory writer) is
+  indexed with no words and no passages, so it never matches and never
+  outranks the real chat it echoes. Chats keep their row, so they are not
+  re-indexed every cycle.
+- **Names.** A question word of 4+ letters found in at most 5 index rows also
+  matches the words that start with it, at most 30 (`prefixMax`, `prefixRare`):
+  "manu" finds "manuel". A range on the primary key, under 1 ms.
 - **Keywords: BM25F in plain Postgres.** Words come from a text search config
   (`chat_words`): Spanish stopwords dropped, accents removed, English stemming.
   Postings (word, field, chat, count) for three fields: title and card, the
@@ -282,6 +309,11 @@ sync writes them again. Bumping `INDEX_VERSION` does that on deploy.
   about 650 MB of memory, so the container cap is 1.25 GB. `SESSION_EMBEDDINGS=off`
   runs on keywords alone. pgvector is installed on the sessions database
   server (Contabo, built image); `unaccent` is added by the index itself.
+- **Scratch index for an experiment.** `doppler run -- pnpm eval:sessions
+  --schema brain_mcp_xx --build` builds a copy of the index; then
+  `SESSION_INDEX_SCHEMA=brain_mcp_xx pnpm eval:context` scores `context` against
+  it (the live index is never touched). `show_session` leaves out the
+  instructions an app pasted in front of a person's turn (`raw=true` shows them).
 - **Backfill or rebuild** from a laptop: `doppler run -- pnpm index-sessions
   [--rebuild]` (vectors land in the shared cache, so the server embeds nothing).
 
@@ -313,6 +345,24 @@ sessions set read-only, and prints aggregates only unless `--verbose`
 holds the floor; the `context-eval` CI job fails a pull request below it.
 From a laptop, set `SESSIONS_CONNECT_TIMEOUT_MS=40000`: the sessions
 database is far away.
+
+**Every correction becomes a case.** When Steven corrects an agent, or a bot
+finds the wrong chat or page, add a case for that question to the private
+file before fixing it (a long multi-topic question, a first name only, a
+Spanish and English mix, or a question with no answer; about 30% get
+`"holdout": true`). Change one thing behind a switch, rerun `eval:sessions`
+and `eval:context`, keep the change only if its target metric rises and no
+other falls past the tolerance, and check the held-out row stays within 0.03
+of the tuning row. Held-out failures are never printed: do not tune on them.
+
+`context` times itself (`ms` in the result and one log line per call) and
+lists in `degraded` every step that ran weaker than intended (`meaning_not_loaded`,
+`meaning_off`, `chats_legacy`, `chats_timeout`, `chats_failed`); the text says so
+too. `eval:context` prints p50, p95 and the degraded counts. From a laptop the
+times include the trip to the sessions database, so the server's own p95 is
+read from the log line, not from the laptop run. Keep one `MODEL_DIR` for the
+embedding model: two runs downloading it into one folder at once leave a
+half-written file and meaning search silently off.
 
 ## Running
 

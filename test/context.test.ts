@@ -179,6 +179,17 @@ describe('levels', () => {
     expect(result.claims[0]?.text).toMatch(/autoupdate/);
   });
 
+  it('times itself and says when a step ran weaker', async () => {
+    const result = await buildContext(ME, { question: 'Orchard Co milestone demo agenda', depth: 4 }, { readPage });
+    expect(result.ms).toBeGreaterThanOrEqual(0);
+    // No chat index in this fixture: the old word search answered, and the result lists it.
+    expect(result.degraded).toContain('chats_legacy');
+    // The old search is a standing state, not one that asking again fixes: listed, but no retry note.
+    expect(result.text).not.toContain('chat search ran weaker');
+    const shallow = await buildContext(ME, { question: 'Orchard Co demo', depth: 3 }, { readPage });
+    expect(shallow.degraded).toEqual([]);
+  });
+
   it('stops at the depth asked for', async () => {
     const one = await buildContext(ME, { question: 'Orchard Co demo', depth: 1 }, { readPage });
     expect([one.stopped_at, one.stopped_because, one.index, one.claims]).toEqual([1, 'depth', [], []]);
@@ -233,6 +244,15 @@ describe('claims win the budget', () => {
     expect(result.claims).toEqual([]);
     expect(result.index[0]!.text.length).toBeGreaterThan(1200);
     expect(result.me!.text.length).toBeGreaterThan(500);
+  });
+});
+
+describe('trimPage headings', () => {
+  it('never ends on a heading with no body', () => {
+    const text = '# Me\nA short intro line.\n\n## Active clients\n' + 'Client line that is fairly long.\n'.repeat(30);
+    const out = trimPage(text, 70);
+    expect(out.text).not.toMatch(/## Active clients/);
+    expect(out.text).toContain('A short intro line.');
   });
 });
 

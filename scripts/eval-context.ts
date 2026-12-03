@@ -84,13 +84,14 @@ async function load(file: string, owner: string): Promise<void> {
       id: c.id, category: c.category, question: c.question, cwd: c.cwd ?? null, brain: c.brain ?? null,
       must: c.must ?? [], must_not: c.must_not ?? [], page: c.page ?? null, live_check: c.live_check ?? null,
       gap: c.gap ?? null, source: (c.source as string) ?? null, note: (c.note as string) ?? null,
+      holdout: c.holdout === true,
     }));
     await client.query(
       `insert into brain_mcp.context_eval_cases
-         (owner, id, category, question, cwd, brain, must, must_not, page, live_check, gap, source, note)
-       select $1, r.id, r.category, r.question, r.cwd, r.brain, r.must, r.must_not, r.page, r.live_check, r.gap, r.source, r.note
+         (owner, id, category, question, cwd, brain, must, must_not, page, live_check, gap, source, note, holdout)
+       select $1, r.id, r.category, r.question, r.cwd, r.brain, r.must, r.must_not, r.page, r.live_check, r.gap, r.source, r.note, r.holdout
          from jsonb_to_recordset($2::jsonb) as r(id text, category text, question text, cwd text, brain text,
-              must text[], must_not text[], page text, live_check text, gap text, source text, note text)`,
+              must text[], must_not text[], page text, live_check text, gap text, source text, note text, holdout boolean)`,
       [owner, JSON.stringify(rows)],
     );
     await client.query('commit');
@@ -109,7 +110,7 @@ async function cases(): Promise<Row[]> {
     return parseJsonl(await readFile(values.cases, 'utf8')).map((c) => ({ ...c, owner: values.owner! }));
   }
   const { rows } = await sessionsDb().query<Row>(
-    `select owner, id, category, question, cwd, brain, must, must_not, page, live_check, gap
+    `select owner, id, category, question, cwd, brain, must, must_not, page, live_check, gap, holdout
        from brain_mcp.context_eval_cases where ($1::text is null or owner = $1) order by owner, id`,
     [values.owner ?? null],
   );
@@ -147,6 +148,8 @@ async function main(): Promise<void> {
   const budget = values.budget ? Number(values.budget) : undefined;
   const scores: CaseScore[] = [];
   const texts: Record<string, string> = {};
+  const timings: number[] = [];
+  const degradedBy: Record<string, number> = {};
   const started = performance.now();
   for (const c of all) {
     // One retry: a dropped connection should not cost a case.
@@ -154,11 +157,14 @@ async function main(): Promise<void> {
     const result = await run().catch(run);
     const s = scoreCase(c, result.text, result.brains);
     scores.push(s);
+    timings.push(result.ms);
+    for (const d of result.degraded) degradedBy[d] = (degradedBy[d] ?? 0) + 1;
     texts[c.id] = result.text;
-    if (values.verbose) {
+    if (values.verbose && c.holdout) console.log(`${c.id} [held out] (result hidden: never tune on it)`);
+    else if (values.verbose) {
       const tags = [s.hit ? 'hit' : 'MISS', s.stale ? 'STALE' : '', s.live === false ? 'no-live' : '', s.brainChosen === false ? 'wrong-brain' : '']
         .filter(Boolean).join(' ');
-      console.log(`${c.id} [${c.category}] ${tags} rank=${s.rank ?? '-'} chars=${s.chars ?? '-'} used=${s.used} brains=${result.brains.join(',')}`
+      console.log(`${c.id} [${c.category}] ${tags} rank=${s.rank ?? '-'} chars=${s.chars ?? '-'} used=${s.used} ms=${result.ms}${result.degraded.length ? ` degraded=${result.degraded.join('+')}` : ''} brains=${result.brains.join(',')}`
         + `${s.missing.length ? ` missing=${JSON.stringify(s.missing)}` : ''}${s.staleMatches.length ? ` stale=${JSON.stringify(s.staleMatches)}` : ''}`);
     }
   }
@@ -166,12 +172,27 @@ async function main(): Promise<void> {
 
   const overall = aggregate(scores);
   console.log(`context eval: ${all.length} cases in ${seconds.toFixed(0)} s`);
+  const sorted = [...timings].sort((a, b) => a - b);
+  const pct = (q: number) => sorted[Math.min(sorted.length - 1, Math.ceil(q * sorted.length) - 1)] ?? 0;
+  const skips = Object.values(degradedBy).reduce((a, b) => a + b, 0);
+  console.log(`time per call: p50 ${pct(0.5)} ms, p95 ${pct(0.95)} ms, max ${sorted[sorted.length - 1] ?? 0} ms`);
+  console.log(`degraded calls (a step ran weaker, never silent): ${skips === 0 ? '0' : JSON.stringify(degradedBy)}`);
   console.table([row('all', overall), ...groupBy(scores, (s) => s.category).map(([k, a]) => row(k, a))]);
+  const held = new Set(all.filter((c) => c.holdout).map((c) => `${c.owner}:${c.id}`));
+  if (held.size) {
+    const key = (i: number) => `${all[i]!.owner}:${all[i]!.id}`;
+    const tuning = scores.filter((_s, i) => !held.has(key(i)));
+    const heldOut = scores.filter((_s, i) => held.has(key(i)));
+    console.log('tuning set vs held-out set (the held-out set is never tuned on; the two should score within 0.03):');
+    console.table([row('tuning', aggregate(tuning)), row('held out', aggregate(heldOut))]);
+  }
   console.table(groupBy(scores, (s) => s.gap ?? 'none').map(([k, a]) => row(`gap: ${k}`, a)));
+
+  const timing = { p50: pct(0.5), p95: pct(0.95), max: sorted[sorted.length - 1] ?? 0, degraded: degradedBy };
 
   if (values.dump) {
     // Per-case detail with the context text. Local only: it holds private text.
-    await writeFile(values.dump, JSON.stringify({ at: new Date().toISOString(), overall, scores, texts }, null, 2));
+    await writeFile(values.dump, JSON.stringify({ at: new Date().toISOString(), overall, timing, scores, texts }, null, 2));
   }
 
   if (values.check) {

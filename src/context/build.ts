@@ -16,8 +16,9 @@
 import { accessibleBrains, githubLoginForWorkosUser, isBrainOwner, requireBrain } from '../auth/access.js';
 import { resolveProfile } from '../profiles/index.js';
 import { searchClaims, type ClaimHit } from '../search/claims.js';
+import { interleave, topicSegments } from '../search/segments.js';
 import { sessionsEnabled } from '../sessions/db.js';
-import { sessionsForQuestion, type SessionSummary } from '../sessions/store.js';
+import { sessionsForQuestion, type ChatSearchInfo, type SessionSummary } from '../sessions/store.js';
 import { toClaimView } from '../tools/shared.js';
 import type { BrainRow, ClaimView } from '../types.js';
 import { brainHint, expandQuestion, isOrgBrain, liveCheckLine, type BrainHint } from './hints.js';
@@ -56,6 +57,15 @@ export interface ContextResult {
   index: ContextPage[];
   claims: ClaimView[];
   sessions: SessionSummary[];
+  /** Wall time of the whole call, in ms (also logged, and reported by eval:context). */
+  ms: number;
+  /**
+   * Steps that ran in a weaker form than intended, never silently:
+   * `meaning_not_loaded` (the model was not ready, chats ranked by keywords alone),
+   * `meaning_off`, `chats_legacy` (chat index not ready), `chats_timeout`,
+   * `chats_failed`, `chats_partial` (some topic searches failed, the rest were fused). Empty on a healthy call.
+   */
+  degraded: string[];
   /** The whole result as one block of text, what an agent or a hook injects. */
   text: string;
 }
@@ -73,6 +83,15 @@ const ME_CARD_CAP = 700;
 const GENERIC_NAMES = new Set(['brain', 'brains', 'knowledge', 'notes', 'wiki', 'docs', 'memory']);
 
 export async function buildContext(userId: string, input: ContextInput, deps: ContextDeps = {}): Promise<ContextResult> {
+  const started = performance.now();
+  const result = await buildContextInner(userId, input, deps);
+  const ms = Math.round(performance.now() - started);
+  const out = { ...result, ms };
+  console.log(JSON.stringify({ level: 'info', at: 'context', ms, brains: out.brains.length, used: out.used, stopped_at: out.stopped_at, degraded: out.degraded }));
+  return out;
+}
+
+async function buildContextInner(userId: string, input: ContextInput, deps: ContextDeps): Promise<Omit<ContextResult, 'ms'>> {
   const readPage = deps.readPage ?? readBrainPage;
   const question = input.question.trim();
   const budget = Math.max(1000, Math.min(input.budget ?? DEFAULT_BUDGET, 40_000));
@@ -89,12 +108,18 @@ export async function buildContext(userId: string, input: ContextInput, deps: Co
   const parts: string[] = [`# Context for: ${shown}`, CONTEXT_HEADER];
   let used = parts.join('\n').length;
   const room = () => budget - used;
+  // The me card and the index describe the setting; claims and chats are the
+  // answer. Answers come first in the text, so a reader (and a cut-off) sees them
+  // before the setting. `CONTEXT_ORDER=pages-first` restores the old order.
+  const pagesFirst = process.env.CONTEXT_ORDER === 'pages-first';
+  const pageParts: string[] = [];
   const add = (block: string) => {
-    parts.push(block);
+    (pagesFirst ? parts : pageParts).push(block);
     used += block.length + 1;
   };
 
-  const result: Omit<ContextResult, 'text' | 'used'> = {
+  const degraded: string[] = [];
+  const result: Omit<ContextResult, 'text' | 'used' | 'ms'> = {
     question,
     header: CONTEXT_HEADER,
     brains: brains.map((b) => b.id),
@@ -107,8 +132,11 @@ export async function buildContext(userId: string, input: ContextInput, deps: Co
     index: [],
     claims: [],
     sessions: [],
+    degraded,
   };
-  add(brains.length ? `Brains: ${brains.map((b) => b.id).join(', ')} (chosen by ${how}).` : 'Brains: none matched this question.');
+  const brainsLine = brains.length ? `Brains: ${brains.map((b) => b.id).join(', ')} (chosen by ${how}).` : 'Brains: none matched this question.';
+  parts.push(brainsLine);
+  used += brainsLine.length + 1;
 
   // Claims are searched before the long pages are cut, so a page only gives
   // up room when claims matched. A match is worth more than the first screen
@@ -120,8 +148,30 @@ export async function buildContext(userId: string, input: ContextInput, deps: Co
   const registers = brains.flatMap((b) => resolveProfile(b.profile).registerPages.map((path) => ({ brainId: b.id, path })));
   const hits: ClaimHit[] = [];
   const stripped = withoutNames(question, brains);
+  // A long question with several topics is also searched one topic at a time.
+  const topics = topicSegments(stripped || question);
   if (depth >= 3) {
-    hits.push(...(await searchClaims(ids, question, { limit: 20, registers })));
+    const whole = await searchClaims(ids, question, { limit: 20, registers });
+    if (topics.length >= 2) {
+      // A two-word topic must match both words: one of two ("workshop") is a different subject.
+      const perTopic = (await Promise.all(topics.map((t) => searchClaims(ids, t, { limit: 8, registers }))))
+        .map((list) => list.filter((h) => h.match === 'all_words' || h.terms > 2 || h.covered >= h.terms));
+      // Exact whole-question matches first, then one hit from each topic in turn,
+      // then the weak whole-question rows.
+      const merged = interleave(
+        [whole.filter((h) => h.match === 'all_words')],
+        (h) => h.id,
+      ).concat(interleave(perTopic, (h) => h.id), whole.filter((h) => h.match !== 'all_words'));
+      const seenIds = new Set<string>();
+      for (const h of merged) {
+        if (!seenIds.has(h.id) && hits.length < 25) {
+          seenIds.add(h.id);
+          hits.push(h);
+        }
+      }
+    } else {
+      hits.push(...whole);
+    }
     if (hits.length < 10 && stripped && stripped !== question) {
       const seen = new Set(hits.map((h) => h.id));
       for (const hit of await searchClaims(ids, stripped, { limit: 20 - hits.length, registers })) {
@@ -137,6 +187,13 @@ export async function buildContext(userId: string, input: ContextInput, deps: Co
       if (!seen.has(hit.id) && hits.length < 25) hits.push(hit);
     }
   }
+  // A long question that a claim shares only a few words with is noise: three
+  // words of fourteen ("account", "invoice", "open") say nothing about the topic.
+  // Dropped (CONTEXT_MIN_COVER, 0 turns it off), so a question about something
+  // the brain does not hold says so. A cut on the rarity-weighted share scored lower.
+  const minCover = Number(process.env.CONTEXT_MIN_COVER ?? '0.4');
+  const weak = (h: ClaimHit) => h.match === 'any_words' && h.terms >= 6 && h.covered / h.terms < minCover;
+  for (let i = hits.length - 1; i >= 0; i--) if (weak(hits[i]!)) hits.splice(i, 1);
   const pageCap = hits.length ? Math.max(PAGE_CAP, Math.floor(budget * 0.1)) : Infinity;
 
   // Level 1: the caller's own me card, from a personal brain they own. Kept
@@ -185,7 +242,8 @@ export async function buildContext(userId: string, input: ContextInput, deps: Co
 
   // Level 3: claims. Leaves a little room for chats when level 4 may run.
   result.stopped_at = 3;
-  const reserve = depth >= 4 && sessionsEnabled() ? Math.floor(budget * 0.15) : 0;
+  // Several topics need more room for chats: each topic may have its answer in a chat.
+  const reserve = depth >= 4 && sessionsEnabled() ? Math.floor(budget * (topics.length >= 2 ? 0.3 : 0.15)) : 0;
   const byId = new Map(brains.map((b) => [b.id, b]));
   const lines: string[] = [];
   // Room for the heading and the "No matching claims." line, counted up front.
@@ -208,31 +266,53 @@ export async function buildContext(userId: string, input: ContextInput, deps: Co
   const strict = result.claims.filter((c) => c.match === 'all_words').length;
   if (depth < 4) return finish('depth');
   if (!sessionsEnabled()) return finish('done');
-  if (!explicitDepth && strict >= 3) return finish('answered');
+  // Strong claims for one topic do not answer the others, so several topics always read the chats.
+  if (!explicitDepth && strict >= 3 && topics.length < 2) return finish('answered');
   if (room() < 150) return finish('budget');
 
   // Level 4: the caller's own chats in those brains. Never anyone else's.
   result.stopped_at = 4;
   try {
-    const chats = await sessionsForQuestion(userId, ids, stripped || question, 5);
+    const info: ChatSearchInfo = {};
+    const chats = await sessionsForQuestion(userId, ids, stripped || question, 5, info, topics).catch((error) => {
+      degraded.push(/timeout/i.test(String(error)) ? 'chats_timeout' : 'chats_failed');
+      throw error;
+    });
+    if (info.path === 'legacy') degraded.push('chats_legacy');
+    if (info.meaning === 'not_loaded') degraded.push('meaning_not_loaded');
+    if (info.meaning === 'off') degraded.push('meaning_off');
+    if (info.partial) degraded.push('chats_partial');
     const chatsHead = '\n## Your chats (private to you)';
     used += chatsHead.length + 1;
     const chatLines: string[] = [];
-    for (const chat of chats) {
-      const line = sessionLine(chat);
+    for (const [i, chat] of chats.entries()) {
+      // The first three chats carry their card; later ones a shorter excerpt.
+      const line = sessionLine(chat, i < FULL_CHAT_LINES);
       if (line.length + 1 > room()) break;
       result.sessions.push(chat);
       chatLines.push(line);
       used += line.length + 1;
     }
     if (chatLines.length) parts.push(chatsHead, ...chatLines);
+    // Only a state that may pass is worth a note: asking again cannot turn on a model that is switched off or build an index.
+    const transient = degraded.filter((d) => ['meaning_not_loaded', 'chats_timeout', 'chats_failed', 'chats_partial'].includes(d));
+    if (transient.length) noteDegraded(`(chat search ran weaker this time: ${transient.join(', ')}. Ask again if the chat you need is missing.)`);
   } catch (error) {
     console.error(JSON.stringify({ level: 'warn', at: 'context.sessions', message: String(error) }));
+    if (!degraded.length) degraded.push('chats_failed');
+    noteDegraded(`(chat search did not answer this time: ${degraded.join(', ')}. Ask again, or use search_sessions.)`);
   }
   return finish('done');
 
-  function finish(reason: ContextResult['stopped_because']): ContextResult {
-    const text = parts.join('\n');
+  /** A weaker step is said in the text too, when the budget has room for one line. */
+  function noteDegraded(line: string): void {
+    if (line.length + 1 > room()) return;
+    parts.push(line);
+    used += line.length + 1;
+  }
+
+  function finish(reason: ContextResult['stopped_because']): Omit<ContextResult, 'ms'> {
+    const text = [...parts, ...pageParts].join('\n');
     return { ...result, stopped_because: reason, used: text.length, text };
   }
 }
@@ -338,6 +418,10 @@ export function trimPage(text: string, max: number): { text: string; truncated: 
     if (out.length + line.length + 1 + note.length > max) break;
     out += (out ? '\n' : '') + line;
   }
+  // Cut at the end of a section, never right after a heading that has no body.
+  const kept = out.split('\n');
+  while (kept.length && (/^#{1,6} /.test(kept[kept.length - 1]!) || !kept[kept.length - 1]!.trim())) kept.pop();
+  out = kept.join('\n');
   return { text: out ? out + note : '', truncated: true };
 }
 
@@ -365,8 +449,14 @@ function ageDays(date: string | null | undefined): number | null {
   return Number.isNaN(t) ? null : (Date.now() - t) / 86_400_000;
 }
 
-function sessionLine(chat: SessionSummary): string {
+/** Chats shown with their whole card; later ones get a short excerpt. */
+const FULL_CHAT_LINES = 3;
+
+function sessionLine(chat: SessionSummary, full = true): string {
   const at = (chat.card_updated_at ?? chat.updated_at ?? chat.started_at)?.slice(0, 10) ?? 'undated';
-  const about = (chat.card || chat.snippet || '').replace(/\s+/g, ' ').trim().slice(0, 300);
+  // The card's "Where:" line names folders and tools; the title and date above say enough, and 100 characters per chat is room for one more chat.
+  const card = (chat.card || chat.snippet || '').replace(/^\s*Where:[^\n]*\n?/i, '');
+  // Later chats get a shorter card: enough to see what the chat was about, to be opened with show_session.
+  const about = card.replace(/\s+/g, ' ').trim().slice(0, full ? 300 : 170);
   return `- ${chat.title} [chat, updated ${at}; ${chat.source}:${chat.id}]${about ? `\n  ${about}` : ''}`;
 }

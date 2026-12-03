@@ -23,11 +23,23 @@ const LIVE_CHECKS: Array<[RegExp, string]> = [
   [/\b(running|runs)\b/i, 'the machine itself (ps, launchctl or docker ps)'],
   [/\b(deployed|deploy|deployment)\b/i, 'the deployed URL or the host (docker ps, the app dashboard)'],
   [/\bon (a|the|my) (device|phone|iphone|ipad)\b/i, 'the device itself'],
+  // What a person said or decided changes in chat and mail, not in the brain.
+  [
+    /\b(confirmed|replied|answered|happened|agreed|approved|arrived|signed)\b[^.?\n]*\b(yet|already)\b|\b(yet|already)\b[^.?\n]*\b(confirmed|replied|happened|agreed|approved)\b|\bhas it (happened|been confirmed)\b|\b(next|upcoming) (demo|call|meeting|weekly|review)\b/i,
+    'Slack, mail and the call notes (a newer message beats the brain)',
+  ],
+  // State words: whether a thing works now is only known by asking it.
+  [
+    /\b(working|broken|healthy|reachable|alive|expires?|expired|lapsed|saving|indexed|failing|fails)\b|\b(right now|at the moment|currently)\b/i,
+    'the system itself (its log, launchctl, docker ps, curl or ssh)',
+  ],
 ];
 
 export function liveCheckLine(question: string): string | null {
-  const hit = LIVE_CHECKS.find(([re]) => re.test(question));
-  return hit ? `Check live: ${hit[1]}. A line here says where to look, the live system says what is true.` : null;
+  // A mixed question ("when is the next demo, and is the sync job working?") needs both places.
+  const hits = LIVE_CHECKS.filter(([re]) => re.test(question)).slice(0, 2);
+  if (!hits.length) return null;
+  return `Check live: ${hits.map((h) => h[1]).join('; and ')}. A line here says where to look, the live system says what is true.`;
 }
 
 /** The question plus the other names of anything in it, or null when nothing was added. */
