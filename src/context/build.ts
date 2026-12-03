@@ -108,8 +108,13 @@ async function buildContextInner(userId: string, input: ContextInput, deps: Cont
   const parts: string[] = [`# Context for: ${shown}`, CONTEXT_HEADER];
   let used = parts.join('\n').length;
   const room = () => budget - used;
+  // The me card and the index describe the setting; claims and chats are the
+  // answer. Answers come first in the text, so a reader (and a cut-off) sees them
+  // before the setting. `CONTEXT_ORDER=pages-first` restores the old order.
+  const pagesFirst = process.env.CONTEXT_ORDER === 'pages-first';
+  const pageParts: string[] = [];
   const add = (block: string) => {
-    parts.push(block);
+    (pagesFirst ? parts : pageParts).push(block);
     used += block.length + 1;
   };
 
@@ -129,7 +134,9 @@ async function buildContextInner(userId: string, input: ContextInput, deps: Cont
     sessions: [],
     degraded,
   };
-  add(brains.length ? `Brains: ${brains.map((b) => b.id).join(', ')} (chosen by ${how}).` : 'Brains: none matched this question.');
+  const brainsLine = brains.length ? `Brains: ${brains.map((b) => b.id).join(', ')} (chosen by ${how}).` : 'Brains: none matched this question.';
+  parts.push(brainsLine);
+  used += brainsLine.length + 1;
 
   // Claims are searched before the long pages are cut, so a page only gives
   // up room when claims matched. A match is worth more than the first screen
@@ -226,7 +233,8 @@ async function buildContextInner(userId: string, input: ContextInput, deps: Cont
 
   // Level 3: claims. Leaves a little room for chats when level 4 may run.
   result.stopped_at = 3;
-  const reserve = depth >= 4 && sessionsEnabled() ? Math.floor(budget * 0.15) : 0;
+  // Several topics need more room for chats: each topic may have its answer in a chat.
+  const reserve = depth >= 4 && sessionsEnabled() ? Math.floor(budget * (topics.length >= 2 ? 0.3 : 0.15)) : 0;
   const byId = new Map(brains.map((b) => [b.id, b]));
   const lines: string[] = [];
   // Room for the heading and the "No matching claims." line, counted up front.
@@ -249,7 +257,8 @@ async function buildContextInner(userId: string, input: ContextInput, deps: Cont
   const strict = result.claims.filter((c) => c.match === 'all_words').length;
   if (depth < 4) return finish('depth');
   if (!sessionsEnabled()) return finish('done');
-  if (!explicitDepth && strict >= 3) return finish('answered');
+  // Strong claims for one topic do not answer the others, so several topics always read the chats.
+  if (!explicitDepth && strict >= 3 && topics.length < 2) return finish('answered');
   if (room() < 150) return finish('budget');
 
   // Level 4: the caller's own chats in those brains. Never anyone else's.
@@ -266,8 +275,9 @@ async function buildContextInner(userId: string, input: ContextInput, deps: Cont
     const chatsHead = '\n## Your chats (private to you)';
     used += chatsHead.length + 1;
     const chatLines: string[] = [];
-    for (const chat of chats) {
-      const line = sessionLine(chat);
+    for (const [i, chat] of chats.entries()) {
+      // The first three chats carry their card; later ones are a title and an id, to be opened with show_session.
+      const line = sessionLine(chat, i < FULL_CHAT_LINES);
       if (line.length + 1 > room()) break;
       result.sessions.push(chat);
       chatLines.push(line);
@@ -290,7 +300,7 @@ async function buildContextInner(userId: string, input: ContextInput, deps: Cont
   }
 
   function finish(reason: ContextResult['stopped_because']): Omit<ContextResult, 'ms'> {
-    const text = parts.join('\n');
+    const text = [...parts, ...pageParts].join('\n');
     return { ...result, stopped_because: reason, used: text.length, text };
   }
 }
@@ -423,8 +433,12 @@ function ageDays(date: string | null | undefined): number | null {
   return Number.isNaN(t) ? null : (Date.now() - t) / 86_400_000;
 }
 
-function sessionLine(chat: SessionSummary): string {
+/** Chats shown with their card; the rest are one line each. */
+const FULL_CHAT_LINES = 3;
+
+function sessionLine(chat: SessionSummary, full = true): string {
   const at = (chat.card_updated_at ?? chat.updated_at ?? chat.started_at)?.slice(0, 10) ?? 'undated';
+  if (!full) return `- ${chat.title.slice(0, 100)} [chat, updated ${at}; ${chat.source}:${chat.id}]`;
   // The card's "Where:" line names folders and tools; the title and date above say enough, and 100 characters per chat is room for one more chat.
   const card = (chat.card || chat.snippet || '').replace(/^\s*Where:[^\n]*\n?/i, '');
   const about = card.replace(/\s+/g, ' ').trim().slice(0, 300);

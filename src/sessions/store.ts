@@ -13,7 +13,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import { sessionsDb } from './db.js';
-import { fuseLists } from '../search/segments.js';
+import { fuseLists, interleave } from '../search/segments.js';
 import { getEmbedder, readyEmbedder } from './embed.js';
 import { indexReady, rankChats, type RankedChat } from './rank.js';
 
@@ -325,8 +325,15 @@ export async function sessionsForQuestion(
       // A long question with several topics: the whole question and each topic
       // are ranked on their own, then fused so every topic finds its chat.
       const lists = await Promise.all([rank(question, limit * 2), ...topics.map((t) => rank(t, limit))]);
-      const fused = fuseLists(lists, (c) => `${c.source}:${c.id}`);
-      return fused.slice(0, limit).map(rankedSummary);
+      const key = (c: { source: string; id: string }) => `${c.source}:${c.id}`;
+      const fused = fuseLists(lists, key);
+      // Each topic keeps its two best chats, even when another topic's chats
+      // fuse higher; the rest of the room goes to the best fused chats.
+      const kept = new Set(interleave(lists.slice(1).map((l) => l.slice(0, 2)), key).map(key));
+      const room = limit + topics.length;
+      const picked = new Set(fused.slice(0, limit).map(key));
+      for (const id of kept) if (picked.size < room) picked.add(id);
+      return fused.filter((c) => picked.has(key(c))).map(rankedSummary);
     }
     return (await rank(question, limit)).map(rankedSummary);
   }
