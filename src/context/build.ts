@@ -16,6 +16,7 @@
 import { accessibleBrains, githubLoginForWorkosUser, isBrainOwner, requireBrain } from '../auth/access.js';
 import { resolveProfile } from '../profiles/index.js';
 import { searchClaims, type ClaimHit } from '../search/claims.js';
+import { interleave, topicSegments } from '../search/segments.js';
 import { sessionsEnabled } from '../sessions/db.js';
 import { sessionsForQuestion, type ChatSearchInfo, type SessionSummary } from '../sessions/store.js';
 import { toClaimView } from '../tools/shared.js';
@@ -140,8 +141,28 @@ async function buildContextInner(userId: string, input: ContextInput, deps: Cont
   const registers = brains.flatMap((b) => resolveProfile(b.profile).registerPages.map((path) => ({ brainId: b.id, path })));
   const hits: ClaimHit[] = [];
   const stripped = withoutNames(question, brains);
+  // A long question with several topics is also searched one topic at a time.
+  const topics = topicSegments(stripped || question);
   if (depth >= 3) {
-    hits.push(...(await searchClaims(ids, question, { limit: 20, registers })));
+    const whole = await searchClaims(ids, question, { limit: 20, registers });
+    if (topics.length >= 2) {
+      const perTopic = await Promise.all(topics.map((t) => searchClaims(ids, t, { limit: 8, registers })));
+      // Exact whole-question matches first, then one hit from each topic in turn,
+      // then the weak whole-question rows.
+      const merged = interleave(
+        [whole.filter((h) => h.match === 'all_words')],
+        (h) => h.id,
+      ).concat(interleave(perTopic, (h) => h.id), whole.filter((h) => h.match !== 'all_words'));
+      const seenIds = new Set<string>();
+      for (const h of merged) {
+        if (!seenIds.has(h.id) && hits.length < 25) {
+          seenIds.add(h.id);
+          hits.push(h);
+        }
+      }
+    } else {
+      hits.push(...whole);
+    }
     if (hits.length < 10 && stripped && stripped !== question) {
       const seen = new Set(hits.map((h) => h.id));
       for (const hit of await searchClaims(ids, stripped, { limit: 20 - hits.length, registers })) {
@@ -235,7 +256,7 @@ async function buildContextInner(userId: string, input: ContextInput, deps: Cont
   result.stopped_at = 4;
   try {
     const info: ChatSearchInfo = {};
-    const chats = await sessionsForQuestion(userId, ids, stripped || question, 5, info).catch((error) => {
+    const chats = await sessionsForQuestion(userId, ids, stripped || question, 5, info, topics).catch((error) => {
       degraded.push(/timeout/i.test(String(error)) ? 'chats_timeout' : 'chats_failed');
       throw error;
     });
@@ -404,6 +425,8 @@ function ageDays(date: string | null | undefined): number | null {
 
 function sessionLine(chat: SessionSummary): string {
   const at = (chat.card_updated_at ?? chat.updated_at ?? chat.started_at)?.slice(0, 10) ?? 'undated';
-  const about = (chat.card || chat.snippet || '').replace(/\s+/g, ' ').trim().slice(0, 300);
+  // The card's "Where:" line names folders and tools; the title and date above say enough, and 100 characters per chat is room for one more chat.
+  const card = (chat.card || chat.snippet || '').replace(/^\s*Where:[^\n]*\n?/i, '');
+  const about = card.replace(/\s+/g, ' ').trim().slice(0, 300);
   return `- ${chat.title} [chat, updated ${at}; ${chat.source}:${chat.id}]${about ? `\n  ${about}` : ''}`;
 }

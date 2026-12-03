@@ -13,6 +13,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import { sessionsDb } from './db.js';
+import { fuseLists } from '../search/segments.js';
 import { getEmbedder, readyEmbedder } from './embed.js';
 import { indexReady, rankChats, type RankedChat } from './rank.js';
 
@@ -301,6 +302,7 @@ export async function sessionsForQuestion(
   question: string,
   limit: number,
   info: ChatSearchInfo = {},
+  topics: string[] = [],
 ): Promise<SessionSummary[]> {
   if (!brainIds.length || !question.trim()) return [];
   if (await indexReady(sessionsDb(), ownerId)) {
@@ -308,17 +310,25 @@ export async function sessionsForQuestion(
     const embedder = readyEmbedder();
     info.path = 'index';
     info.meaning = embedder ? 'used' : getEmbedder() ? 'not_loaded' : 'off';
-    const ranked = await rankChats<SummaryRow>(sessionsDb(), {
-      ownerId,
-      question,
-      limit,
-      brains: brainIds,
-      embedder,
-      // Callers of `context` wait 3 to 4.5 s in all; chats must not eat it.
-      timeoutMs: 1_500,
-      select: `${summaryColumns(withCard)}, ${withCard ? `left(coalesce(s.card, ''), 400)` : `''`} as snippet`,
-    });
-    return ranked.map(rankedSummary);
+    const rank = (q: string, n: number) =>
+      rankChats<SummaryRow>(sessionsDb(), {
+        ownerId,
+        question: q,
+        limit: n,
+        brains: brainIds,
+        embedder,
+        // Callers of `context` wait 3 to 4.5 s in all; chats must not eat it.
+        timeoutMs: Number(process.env.CONTEXT_CHAT_TIMEOUT_MS) || 1_500,
+        select: `${summaryColumns(withCard)}, ${withCard ? `left(coalesce(s.card, ''), 400)` : `''`} as snippet`,
+      });
+    if (topics.length >= 2) {
+      // A long question with several topics: the whole question and each topic
+      // are ranked on their own, then fused so every topic finds its chat.
+      const lists = await Promise.all([rank(question, limit * 2), ...topics.map((t) => rank(t, limit))]);
+      const fused = fuseLists(lists, (c) => `${c.source}:${c.id}`);
+      return fused.slice(0, limit).map(rankedSummary);
+    }
+    return (await rank(question, limit)).map(rankedSummary);
   }
   info.path = 'legacy';
   info.meaning = 'none';

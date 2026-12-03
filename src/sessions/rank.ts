@@ -47,6 +47,14 @@ export interface RankParams {
    */
   minKeyword: number;
   minMeaning: number;
+  /**
+   * A question word of 4+ letters that almost no chat contains also matches the words
+   * that start with it ("manu" finds "manuel"), at most `prefixMax` of them.
+   * A first name or a cut-off word is how people ask. 0 turns it off.
+   */
+  prefixMax: number;
+  /** ...and only when the word is in at most this many index rows (a rare word is probably a part of a longer one). */
+  prefixRare: number;
 }
 
 export const DEFAULT_RANK: RankParams = {
@@ -62,6 +70,8 @@ export const DEFAULT_RANK: RankParams = {
   wMeaning: 0.75,
   minKeyword: 0.3,
   minMeaning: 0.86,
+  prefixMax: 30,
+  prefixRare: 5,
 };
 
 export interface RankedChat {
@@ -130,6 +140,8 @@ export async function rankChats<T extends object = object>(
     p.k1, p.b, p.wAbout, p.wUser, p.wAgent, // $8..$12
     p.rrfK, p.wMeaning, p.minKeyword, p.minMeaning, // $13..$16
     p.depthMeaning, // $17
+    p.prefixMax, // $18
+    p.prefixRare, // $19
   ];
   const extra = options.filter ? options.filter.sql.replace(/\$(\d+)/g, (_m, n) => `$${Number(n) + args.length}`) : 'true';
   if (options.filter) args.push(...options.filter.args);
@@ -143,6 +155,20 @@ export async function rankChats<T extends object = object>(
     ), terms as (
       select distinct lexeme from unnest(to_tsvector('${tsConfig(s)}', $3::text))
        where length(lexeme) between 2 and 40
+    ), tl as (
+      -- Each question word and the index words it stands for: itself, plus,
+      -- when no chat has it, the words that start with it.
+      select lexeme as term, lexeme from terms
+      union
+      select t.lexeme, x.lexeme
+        from terms t
+        cross join lateral (
+          select distinct p.lexeme from ${s}.session_postings p
+           where p.owner = $1 and p.lexeme like t.lexeme || '%' and p.lexeme <> t.lexeme
+           limit $18::int
+        ) x
+       where $18::int > 0 and length(t.lexeme) >= 4
+         and (select count(*) from (select 1 from ${s}.session_postings e where e.owner = $1 and e.lexeme = t.lexeme limit 6) z) <= $19::int
     ), stats as (
       select count(*)::float8 as n,
              greatest(avg(about_len), 1)::float8 as la, greatest(avg(user_len), 1)::float8 as lu,
@@ -154,22 +180,24 @@ export async function rankChats<T extends object = object>(
         from terms t
         cross join stats st
         left join (
-          select p.lexeme, count(distinct (p.source, p.id))::float8 as df
+          select tl.term as lexeme, count(distinct (p.source, p.id))::float8 as df
             from ${s}.session_postings p
-           where p.owner = $1 and p.lexeme in (select lexeme from terms)
-           group by p.lexeme
+            join tl on tl.lexeme = p.lexeme
+           where p.owner = $1
+           group by tl.term
         ) c on c.lexeme = t.lexeme
     ), qmax as (
       -- The most a chat could score: every word present, fully saturated.
       select greatest(sum(idf), 1e-9) as v from df
     ), tf as (
-      select p.source, p.id, p.lexeme,
+      select p.source, p.id, tl.term as lexeme,
              coalesce(sum(p.tf) filter (where p.field = 1), 0)::float8 as fa,
              coalesce(sum(p.tf) filter (where p.field = 2), 0)::float8 as fu,
              coalesce(sum(p.tf) filter (where p.field = 3), 0)::float8 as fg
         from ${s}.session_postings p
-       where p.owner = $1 and p.lexeme in (select lexeme from terms)
-       group by p.source, p.id, p.lexeme
+        join tl on tl.lexeme = p.lexeme
+       where p.owner = $1
+       group by p.source, p.id, tl.term
     ), kw as (
       select tf.source, tf.id,
              sum(df.idf * x.v / ($8::float8 + x.v)) as score

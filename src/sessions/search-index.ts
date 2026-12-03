@@ -26,16 +26,17 @@
  */
 import { createHash } from 'node:crypto';
 import type pg from 'pg';
-import { BoilerplateCounter, cleanTurn, splitIdentifiers, stripInjected } from './clean.js';
+import { BoilerplateCounter, cleanTurn, lineKey, splitIdentifiers, stripInjected } from './clean.js';
 import { toVector, type Embedder } from './embed.js';
 
 /** Bump when what is indexed changes: the next sync rebuilds every chat. */
-export const INDEX_VERSION = '3';
+export const INDEX_VERSION = '4';
 
 /** Where the shared vector cache lives, whatever schema the index is in. */
 export const EMBED_CACHE = 'brain_mcp.session_embeddings';
 
-export const DEFAULT_INDEX_SCHEMA = 'brain_mcp';
+/** The live index. `SESSION_INDEX_SCHEMA` points a run at a scratch copy (evaluation only; the server never sets it). */
+export const DEFAULT_INDEX_SCHEMA = process.env.SESSION_INDEX_SCHEMA || 'brain_mcp';
 
 /** Postgres text search configuration name for a schema. */
 export const tsConfig = (schema: string) => `${schema}.chat_words`;
@@ -135,6 +136,8 @@ async function createIndexSchema(db: pg.Pool, schema: string): Promise<void> {
         primary key (owner, lexeme, field, source, id)
       )`);
     await client.query(`create index if not exists session_postings_chat on ${s}.session_postings (source, id)`);
+    // Prefix lookups (a first name finds the full name) read this index.
+    await client.query(`create index if not exists session_postings_prefix on ${s}.session_postings (owner, lexeme text_pattern_ops)`);
     await client.query(`
       create table if not exists ${s}.session_chunks (
         source text not null,
@@ -192,6 +195,8 @@ export interface IndexedChat {
   user: string[];
   agent: string[];
   chunks: string[];
+  /** A short chat whose first line is pasted text: an app talking to a model (a title or memory writer). */
+  automated: boolean;
 }
 
 const MAX_CHUNKS = 24;
@@ -242,7 +247,27 @@ export function prepareChat(
     .map((p) => `${p.user.slice(0, CHUNK_USER)}${p.agent ? `\n${p.agent.slice(0, CHUNK_AGENT)}` : ''}`);
   const keep = passages.length <= MAX_CHUNKS - 1 ? passages : [...passages.slice(0, 16), ...passages.slice(-(MAX_CHUNKS - 17))];
   chunks.push(...keep);
-  return { source: row.source, id: row.id, owner: row.owner, brain: row.brain, fp: row.fp ?? '', about, user, agent, chunks };
+  if (isAutomated(row, boilerplate)) {
+    // Kept as an empty shell: the index still knows the chat was seen (no re-index every cycle), but it holds no word or passage, so no question can match it.
+    return { source: row.source, id: row.id, owner: row.owner, brain: row.brain, fp: row.fp ?? '', about: '', user: [], agent: [], chunks: [], automated: true };
+  }
+  return { source: row.source, id: row.id, owner: row.owner, brain: row.brain, fp: row.fp ?? '', about, user, agent, chunks, automated: false };
+}
+
+/**
+ * A chat is automated when it is short and its first line is one the owner's
+ * apps paste into many chats ("Write a concise 3 to 6 word title...", "You
+ * keep the long-term memory..."). Such chats echo the real chat's first
+ * message, so they outrank the real chat for the same words.
+ */
+export function isAutomated(row: { turns?: Array<{ role?: string; text?: unknown }> | null }, boilerplate?: ReadonlySet<string>): boolean {
+  const turns = row.turns ?? [];
+  if (!boilerplate?.size || turns.length > 3) return false;
+  const first = turns.find((t) => t.role === 'user');
+  if (!first) return false;
+  const line = stripInjected(String(first.text ?? '')).split('\n').map((l) => l.trim()).find(Boolean);
+  const key = line ? lineKey(line) : null;
+  return key !== null && boilerplate.has(key);
 }
 
 export const chunkSha = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 32);
