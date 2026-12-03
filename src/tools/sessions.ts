@@ -29,6 +29,7 @@ import {
   type SessionSummary,
   type ShareView,
 } from '../sessions/store.js';
+import { stripInjected } from '../sessions/clean.js';
 import { appendClaim } from './edits.js';
 import { brainArg, errorResult, handling, textResult, today, ToolRefusal } from './shared.js';
 import { describeWrite, landEdit, structuredWrite } from './write.js';
@@ -67,8 +68,21 @@ function renderShare(share: ShareView): string {
   return `- ${share.title ?? share.session_id} -> ${share.with} (${range}, ${expiry}, ${share.status})\n  share ${share.id} · ${shareLink(share.id)}`;
 }
 
+/**
+ * A person's turn without the instructions an app pasted in front of it. A
+ * Pokebots turn is 10 to 30 thousand characters of rules before the message;
+ * left in, a long chat fills the page budget with them and the real brief is
+ * cut. The removed size is said, and `raw` shows the turn as stored.
+ */
+export function readable(text: string): string {
+  if (text.length < 3000) return text;
+  const cleaned = stripInjected(text).trim();
+  if (!cleaned || cleaned.length >= text.length * 0.9) return text;
+  return `[${text.length - cleaned.length} characters of pasted instructions left out; pass raw=true to see them]\n${cleaned}`;
+}
+
 /** Renders the turns of an opened chat within a character budget. */
-export function renderOpened(opened: OpenedSession): { text: string; next: number | null } {
+export function renderOpened(opened: OpenedSession, options: { raw?: boolean } = {}): { text: string; next: number | null } {
   const header = [
     `${opened.title}`,
     `${opened.source}:${opened.id} · ${opened.provider} · ${day(opened.started_at)} · ${opened.brain ?? 'no brain'}`,
@@ -83,7 +97,7 @@ export function renderOpened(opened: OpenedSession): { text: string; next: numbe
   let last = opened.window.from - 1;
   for (const [index, turn] of opened.turns.entries()) {
     const number = opened.window.from + index;
-    const block = `--- turn ${number} · ${turn.role} ---\n${turn.text}\n`;
+    const block = `--- turn ${number} · ${turn.role} ---\n${options.raw || turn.role !== 'user' ? turn.text : readable(turn.text)}\n`;
     if (parts.length > 0 && used + block.length > SHOW_CHAR_BUDGET) break;
     parts.push(block.length > SHOW_CHAR_BUDGET ? `${block.slice(0, SHOW_CHAR_BUDGET)}\n[turn cut at ${SHOW_CHAR_BUDGET} characters]\n` : block);
     used += block.length;
@@ -145,6 +159,7 @@ export function registerSessionTools(server: ToolRegistrar): void {
         source: sourceArg,
         from_turn: z.number().int().min(1).optional().describe('First turn to show, 1-based.'),
         max_turns: z.number().int().min(1).max(200).default(40),
+        raw: z.boolean().default(false).describe('Show each turn as stored, with the instructions an app pasted in front of it.'),
       }),
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
@@ -153,7 +168,7 @@ export function registerSessionTools(server: ToolRegistrar): void {
       try {
         const opened = await openSession(caller, args, { from: args.from_turn, max: args.max_turns });
         if (!opened) return errorResult(`No chat ${args.session} is available to you.`);
-        const { text, next } = renderOpened(opened);
+        const { text, next } = renderOpened(opened, { raw: args.raw });
         const { turns: _turns, ownerId: _owner, ...meta } = opened;
         return textResult(text, {
           session: {

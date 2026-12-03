@@ -27,6 +27,20 @@
       "p50_ms": 1685,
       "p95_ms": 2990,
       "note": "times measured from a laptop, so they include the trip to the sessions database; long_multi 0.50, no_answer 0.25"
+    },
+    {
+      "step": "round 1: topic split, automated chats skipped, prefix match, answers first, per-topic chat quota, weak-claim cut, live hints (scratch index brain_mcp_r1, laptop run)",
+      "hit": 0.759,
+      "mrr": 0.501,
+      "stale": 0.038,
+      "wrong_brain": 0.02,
+      "live_check": 0.86,
+      "mean_chars": 5234,
+      "p50_ms": 1517,
+      "p95_ms": 3007,
+      "long_multi": 0.667,
+      "no_answer": 0.75,
+      "held_out_hit": 0.857
     }
   ]
 }

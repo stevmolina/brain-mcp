@@ -45,6 +45,11 @@
       "step": "round 0: main d2efaac, chats of 2026-12-02 (old chats grew)",
       "recall@5": 0.688,
       "MRR@10": 0.761
+    },
+    {
+      "step": "round 1: automated chats emptied, prefix match for rare words (scratch index)",
+      "recall@5": 0.74,
+      "MRR@10": 0.825
     }
   ]
 }

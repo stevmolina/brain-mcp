@@ -246,6 +246,15 @@ describe('claims win the budget', () => {
   });
 });
 
+describe('trimPage headings', () => {
+  it('never ends on a heading with no body', () => {
+    const text = '# Me\nA short intro line.\n\n## Active clients\n' + 'Client line that is fairly long.\n'.repeat(30);
+    const out = trimPage(text, 70);
+    expect(out.text).not.toMatch(/## Active clients/);
+    expect(out.text).toContain('A short intro line.');
+  });
+});
+
 describe('trimPage', () => {
   it('keeps whole lines and says when it cut', () => {
     expect(trimPage('a\nbb\nccc', 100)).toEqual({ text: 'a\nbb\nccc', truncated: false });

@@ -415,6 +415,8 @@ export function trimPage(text: string, max: number): { text: string; truncated: 
     if (out.length + line.length + 1 + note.length > max) break;
     out += (out ? '\n' : '') + line;
   }
+  // Cut at the end of a section, never right after a heading that has no body.
+  out = out.replace(/(\n+#{1,6} [^\n]*)+\s*$/, '').trimEnd();
   return { text: out ? out + note : '', truncated: true };
 }
 
