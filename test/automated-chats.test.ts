@@ -3,7 +3,7 @@ import { lineKey } from '../src/sessions/clean.js';
 import { isAutomated, prepareChat } from '../src/sessions/search-index.js';
 
 const TITLE = "Write a concise 3 to 6 word title summarizing the user's request below.";
-const boilerplate = new Set([lineKey(TITLE)!]);
+const boilerplate = new Set([lineKey(TITLE)!, `a:${lineKey(TITLE)!}`]);
 const base = { source: 'x', id: '1', owner: 'o', brain: null, title: 't', card: null };
 
 describe('automated chats', () => {
@@ -26,5 +26,13 @@ describe('automated chats', () => {
   });
   it('without a set of shared lines nothing is automated', () => {
     expect(isAutomated({ turns: [{ role: 'user', text: TITLE }] }, undefined)).toBe(false);
+  });
+});
+
+describe('automated chats need a very common first line', () => {
+  it('a line seen in a few chats (pasted, but a person wrote the chat) is not enough', () => {
+    const few = new Set([lineKey(TITLE)!]);
+    const turns = [{ role: 'user', text: TITLE }, { role: 'assistant', text: 'ok' }];
+    expect(isAutomated({ turns }, few)).toBe(false);
   });
 });

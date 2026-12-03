@@ -17,6 +17,16 @@ describe('topicSegments', () => {
   it('leaves a one-topic long question alone', () => {
     expect(topicSegments('What is the current plan for the quarterly rebate report that we send every month to the pharmacies', {})).toEqual([]);
   });
+  it('does not cut names, versions or one-letter words inside a name', () => {
+    const q = 'check the huevsite.io deploy and the Y Combinator application status for the v2.0 demo today';
+    const segs = topicSegments(q, {});
+    expect(segs.join(' | ')).toContain('huevsite.io');
+    expect(segs.join(' | ')).toContain('Combinator application');
+  });
+  it('splits on Spanish connectors with accents', () => {
+    const q = 'necesito revisar la propuesta de Plum para salud, además el estado del bot de ventas de Pear en Contabo';
+    expect(topicSegments(q, {}).length).toBeGreaterThanOrEqual(2);
+  });
   it('can be turned off', () => {
     const q = 'Check the Pear selling proposal, the Plum health sector proposal and Workshops in Reykjavik please';
     expect(topicSegments(q, { CONTEXT_SPLIT: 'off' })).toEqual([]);

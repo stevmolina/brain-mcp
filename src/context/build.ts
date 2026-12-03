@@ -63,7 +63,7 @@ export interface ContextResult {
    * Steps that ran in a weaker form than intended, never silently:
    * `meaning_not_loaded` (the model was not ready, chats ranked by keywords alone),
    * `meaning_off`, `chats_legacy` (chat index not ready), `chats_timeout`,
-   * `chats_failed`. Empty on a healthy call.
+   * `chats_failed`, `chats_partial` (some topic searches failed, the rest were fused). Empty on a healthy call.
    */
   degraded: string[];
   /** The whole result as one block of text, what an agent or a hook injects. */
@@ -281,11 +281,12 @@ async function buildContextInner(userId: string, input: ContextInput, deps: Cont
     if (info.path === 'legacy') degraded.push('chats_legacy');
     if (info.meaning === 'not_loaded') degraded.push('meaning_not_loaded');
     if (info.meaning === 'off') degraded.push('meaning_off');
+    if (info.partial) degraded.push('chats_partial');
     const chatsHead = '\n## Your chats (private to you)';
     used += chatsHead.length + 1;
     const chatLines: string[] = [];
     for (const [i, chat] of chats.entries()) {
-      // The first three chats carry their card; later ones are a title and an id, to be opened with show_session.
+      // The first three chats carry their card; later ones a shorter excerpt.
       const line = sessionLine(chat, i < FULL_CHAT_LINES);
       if (line.length + 1 > room()) break;
       result.sessions.push(chat);
@@ -293,7 +294,9 @@ async function buildContextInner(userId: string, input: ContextInput, deps: Cont
       used += line.length + 1;
     }
     if (chatLines.length) parts.push(chatsHead, ...chatLines);
-    if (degraded.length) noteDegraded(`(chat search ran weaker this time: ${degraded.join(', ')}. Ask again if the chat you need is missing.)`);
+    // Only a state that may pass is worth a note: asking again cannot turn on a model that is switched off or build an index.
+    const transient = degraded.filter((d) => ['meaning_not_loaded', 'chats_timeout', 'chats_failed', 'chats_partial'].includes(d));
+    if (transient.length) noteDegraded(`(chat search ran weaker this time: ${transient.join(', ')}. Ask again if the chat you need is missing.)`);
   } catch (error) {
     console.error(JSON.stringify({ level: 'warn', at: 'context.sessions', message: String(error) }));
     if (!degraded.length) degraded.push('chats_failed');
@@ -416,7 +419,9 @@ export function trimPage(text: string, max: number): { text: string; truncated: 
     out += (out ? '\n' : '') + line;
   }
   // Cut at the end of a section, never right after a heading that has no body.
-  out = out.replace(/(\n+#{1,6} [^\n]*)+\s*$/, '').trimEnd();
+  const kept = out.split('\n');
+  while (kept.length && (/^#{1,6} /.test(kept[kept.length - 1]!) || !kept[kept.length - 1]!.trim())) kept.pop();
+  out = kept.join('\n');
   return { text: out ? out + note : '', truncated: true };
 }
 
@@ -444,14 +449,14 @@ function ageDays(date: string | null | undefined): number | null {
   return Number.isNaN(t) ? null : (Date.now() - t) / 86_400_000;
 }
 
-/** Chats shown with their card; the rest are one line each. */
+/** Chats shown with their whole card; later ones get a short excerpt. */
 const FULL_CHAT_LINES = 3;
 
 function sessionLine(chat: SessionSummary, full = true): string {
   const at = (chat.card_updated_at ?? chat.updated_at ?? chat.started_at)?.slice(0, 10) ?? 'undated';
-  if (!full) return `- ${chat.title.slice(0, 100)} [chat, updated ${at}; ${chat.source}:${chat.id}]`;
   // The card's "Where:" line names folders and tools; the title and date above say enough, and 100 characters per chat is room for one more chat.
   const card = (chat.card || chat.snippet || '').replace(/^\s*Where:[^\n]*\n?/i, '');
-  const about = card.replace(/\s+/g, ' ').trim().slice(0, 300);
+  // Later chats get a shorter card: enough to see what the chat was about, to be opened with show_session.
+  const about = card.replace(/\s+/g, ' ').trim().slice(0, full ? 300 : 170);
   return `- ${chat.title} [chat, updated ${at}; ${chat.source}:${chat.id}]${about ? `\n  ${about}` : ''}`;
 }

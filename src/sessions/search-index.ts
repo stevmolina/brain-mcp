@@ -26,7 +26,7 @@
  */
 import { createHash } from 'node:crypto';
 import type pg from 'pg';
-import { BoilerplateCounter, cleanTurn, lineKey, splitIdentifiers, stripInjected } from './clean.js';
+import { AUTOMATED_PREFIX, BoilerplateCounter, cleanTurn, lineKey, splitIdentifiers, stripInjected } from './clean.js';
 import { toVector, type Embedder } from './embed.js';
 
 /** Bump when what is indexed changes: the next sync rebuilds every chat. */
@@ -136,8 +136,6 @@ async function createIndexSchema(db: pg.Pool, schema: string): Promise<void> {
         primary key (owner, lexeme, field, source, id)
       )`);
     await client.query(`create index if not exists session_postings_chat on ${s}.session_postings (source, id)`);
-    // Prefix lookups (a first name finds the full name) read this index.
-    await client.query(`create index if not exists session_postings_prefix on ${s}.session_postings (owner, lexeme text_pattern_ops)`);
     await client.query(`
       create table if not exists ${s}.session_chunks (
         source text not null,
@@ -256,7 +254,7 @@ export function prepareChat(
 
 /**
  * A chat is automated when it is short and its first line is one the owner's
- * apps paste into many chats ("Write a concise 3 to 6 word title...", "You
+ * apps paste into 30 or more chats ("Write a concise 3 to 6 word title...", "You
  * keep the long-term memory..."). Such chats echo the real chat's first
  * message, so they outrank the real chat for the same words.
  */
@@ -267,7 +265,7 @@ export function isAutomated(row: { turns?: Array<{ role?: string; text?: unknown
   if (!first) return false;
   const line = stripInjected(String(first.text ?? '')).split('\n').map((l) => l.trim()).find(Boolean);
   const key = line ? lineKey(line) : null;
-  return key !== null && boilerplate.has(key);
+  return key !== null && boilerplate.has(AUTOMATED_PREFIX + key);
 }
 
 export const chunkSha = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 32);
@@ -440,7 +438,7 @@ async function loadBoilerplate(
     );
     for (const row of rows) counter.addChat(row.texts ?? []);
   }
-  const keys = [...counter.result()];
+  const keys = [...counter.result(), ...counter.automated()];
   await db.query(`delete from ${s}.session_boilerplate where owner = $1`, [owner]);
   for (let i = 0; i < keys.length; i += 5000) {
     await db.query(

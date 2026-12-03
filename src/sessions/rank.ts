@@ -164,7 +164,10 @@ export async function rankChats<T extends object = object>(
         from terms t
         cross join lateral (
           select distinct p.lexeme from ${s}.session_postings p
-           where p.owner = $1 and p.lexeme like t.lexeme || '%' and p.lexeme <> t.lexeme
+           -- A range on the primary key (fast), then an exact prefix check.
+           where p.owner = $1 and p.lexeme >= t.lexeme and p.lexeme < t.lexeme || chr(1114111)
+             and starts_with(p.lexeme, t.lexeme) and p.lexeme <> t.lexeme
+           order by p.lexeme
            limit $18::int
         ) x
        where $18::int > 0 and length(t.lexeme) >= 4

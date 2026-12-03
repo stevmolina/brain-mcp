@@ -294,6 +294,8 @@ export interface ChatSearchInfo {
   path?: 'index' | 'legacy';
   /** `used`: the meaning list ran; `off`: turned off by config; `not_loaded`: the model was not ready yet. */
   meaning?: 'used' | 'off' | 'not_loaded' | 'none';
+  /** Some of the per-topic searches failed or timed out; the rest were fused. */
+  partial?: boolean;
 }
 
 export async function sessionsForQuestion(
@@ -324,12 +326,18 @@ export async function sessionsForQuestion(
     if (topics.length >= 2) {
       // A long question with several topics: the whole question and each topic
       // are ranked on their own, then fused so every topic finds its chat.
-      const lists = await Promise.all([rank(question, limit * 2), ...topics.map((t) => rank(t, limit))]);
+      // One slow topic must not cost the others: fuse the lists that came back.
+      const settled = await Promise.allSettled([rank(question, limit * 2), ...topics.map((t) => rank(t, limit))]);
+      const lists = settled.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+      // The first search is the whole question; the quota below is for the topic searches only.
+      const topicLists = settled.slice(1).flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+      if (!lists.length) throw (settled[0] as PromiseRejectedResult).reason;
+      if (lists.length < settled.length) info.partial = true;
       const key = (c: { source: string; id: string }) => `${c.source}:${c.id}`;
       const fused = fuseLists(lists, key);
       // Each topic keeps its two best chats, even when another topic's chats
       // fuse higher; the rest of the room goes to the best fused chats.
-      const kept = new Set(interleave(lists.slice(1).map((l) => l.slice(0, 2)), key).map(key));
+      const kept = new Set(interleave(topicLists.map((l) => l.slice(0, 2)), key).map(key));
       const room = limit + topics.length;
       const picked = new Set(fused.slice(0, limit).map(key));
       for (const id of kept) if (picked.size < room) picked.add(id);

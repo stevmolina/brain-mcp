@@ -38,9 +38,16 @@ export function topicSegments(question: string, env: NodeJS.ProcessEnv = process
   if (env.CONTEXT_SPLIT === 'off') return [];
   const text = question.trim();
   if (text.split(/\s+/).length < MIN_WORDS) return [];
+  // Sentence ends are a mark followed by a space (so "huevsite.io" and "v2.0" stay whole);
+  // connectors are whole words only (a Unicode-aware boundary, so "además" works),
+  // and the one-letter Spanish and Italian "y" and "e" only in lowercase between spaces.
   const parts = text
-    .split(/[.?!;:\n]+/)
-    .flatMap((sentence) => sentence.split(/,|\s&\s|\b(?:and|y|e|also|plus|then|as well as|además|ademas|tambien|también)\b/i));
+    .split(/[.?!;:]+(?=\s|$)|\n+/u)
+    .flatMap((sentence) =>
+      sentence
+        .split(/,|\s&\s|(?<![\p{L}\p{N}-])(?:and|also|plus|then|as well as|además|ademas|tambien|también)(?![\p{L}\p{N}-])/giu)
+        .flatMap((part) => part.split(/(?<=\s)[ye](?=\s)/u)),
+    );
   const seen = new Set<string>();
   const out: string[] = [];
   for (const part of parts) {

@@ -182,9 +182,10 @@ describe('levels', () => {
   it('times itself and says when a step ran weaker', async () => {
     const result = await buildContext(ME, { question: 'Orchard Co milestone demo agenda', depth: 4 }, { readPage });
     expect(result.ms).toBeGreaterThanOrEqual(0);
-    // No chat index in this fixture: the old word search answered, and it says so.
+    // No chat index in this fixture: the old word search answered, and the result lists it.
     expect(result.degraded).toContain('chats_legacy');
-    expect(result.text).toContain('chat search ran weaker');
+    // The old search is a standing state, not one that asking again fixes: listed, but no retry note.
+    expect(result.text).not.toContain('chat search ran weaker');
     const shallow = await buildContext(ME, { question: 'Orchard Co demo', depth: 3 }, { readPage });
     expect(shallow.degraded).toEqual([]);
   });
