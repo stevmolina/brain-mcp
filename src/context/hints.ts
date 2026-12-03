@@ -23,6 +23,16 @@ const LIVE_CHECKS: Array<[RegExp, string]> = [
   [/\b(running|runs)\b/i, 'the machine itself (ps, launchctl or docker ps)'],
   [/\b(deployed|deploy|deployment)\b/i, 'the deployed URL or the host (docker ps, the app dashboard)'],
   [/\bon (a|the|my) (device|phone|iphone|ipad)\b/i, 'the device itself'],
+  // What a person said or decided changes in chat and mail, not in the brain.
+  [
+    /\b(confirmed|replied|answered|happened|agreed|approved|arrived|signed)\b[^.?\n]*\b(yet|already)\b|\b(yet|already)\b[^.?\n]*\b(confirmed|replied|happened|agreed|approved)\b|\bhas it (happened|been confirmed)\b|\b(next|upcoming) (demo|call|meeting|weekly|review)\b/i,
+    'Slack, mail and the call notes (a newer message beats the brain)',
+  ],
+  // State words: whether a thing works now is only known by asking it.
+  [
+    /\b(working|broken|healthy|reachable|alive|expires?|expired|lapsed|saving|indexed|failing|fails)\b|\b(right now|at the moment|currently)\b/i,
+    'the system itself (its log, launchctl, docker ps, curl or ssh)',
+  ],
 ];
 
 export function liveCheckLine(question: string): string | null {
