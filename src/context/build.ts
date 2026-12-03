@@ -153,7 +153,9 @@ async function buildContextInner(userId: string, input: ContextInput, deps: Cont
   if (depth >= 3) {
     const whole = await searchClaims(ids, question, { limit: 20, registers });
     if (topics.length >= 2) {
-      const perTopic = await Promise.all(topics.map((t) => searchClaims(ids, t, { limit: 8, registers })));
+      // A two-word topic must match both words: one of two ("workshop") is a different subject.
+      const perTopic = (await Promise.all(topics.map((t) => searchClaims(ids, t, { limit: 8, registers }))))
+        .map((list) => list.filter((h) => h.match === 'all_words' || h.terms > 2 || h.covered >= h.terms));
       // Exact whole-question matches first, then one hit from each topic in turn,
       // then the weak whole-question rows.
       const merged = interleave(
@@ -185,6 +187,13 @@ async function buildContextInner(userId: string, input: ContextInput, deps: Cont
       if (!seen.has(hit.id) && hits.length < 25) hits.push(hit);
     }
   }
+  // A long question that a claim shares only a few words with is noise: three
+  // words of fourteen ("account", "invoice", "open") say nothing about the topic.
+  // Dropped (CONTEXT_MIN_COVER, 0 turns it off), so a question about something
+  // the brain does not hold says so. A cut on the rarity-weighted share scored lower.
+  const minCover = Number(process.env.CONTEXT_MIN_COVER ?? '0.4');
+  const weak = (h: ClaimHit) => h.match === 'any_words' && h.terms >= 6 && h.covered / h.terms < minCover;
+  for (let i = hits.length - 1; i >= 0; i--) if (weak(hits[i]!)) hits.splice(i, 1);
   const pageCap = hits.length ? Math.max(PAGE_CAP, Math.floor(budget * 0.1)) : Infinity;
 
   // Level 1: the caller's own me card, from a personal brain they own. Kept
