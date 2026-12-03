@@ -1,9 +1,9 @@
 {
-  "note": "Floor for the context tool on the private test set (133 questions, 7 held out, stevmolina/brain evals/context/questions.jsonl, loaded into brain_mcp.context_eval_cases). Scores of origin/main d2efaac on the brains of 2026-12-02. Raise these when a change scores higher; never lower them to pass. tolerance absorbs drift: brains and chats keep changing.",
+  "note": "Floor for the context tool on the private test set (133 questions, 7 held out, stevmolina/brain evals/context/questions.jsonl, loaded into brain_mcp.context_eval_cases). Floors are the scores of origin/main 75ed474 (PR 36) on the brains and chats of 2026-12-03, deployed. Raise these when a change scores higher; never lower them to pass. tolerance absorbs drift: brains and chats keep changing.",
   "tolerance": 0.03,
   "floor": {
-    "hit": 0.652,
-    "mrr": 0.041,
+    "hit": 0.759,
+    "mrr": 0.501,
     "stale": 0.036
   },
   "history": [
@@ -41,6 +41,18 @@
       "long_multi": 0.667,
       "no_answer": 0.75,
       "held_out_hit": 0.857
+    },
+    {
+      "step": "round 1 deployed: live index version 4, origin/main 75ed474",
+      "hit": 0.759,
+      "mrr": 0.501,
+      "stale": 0.038,
+      "wrong_brain": 0.02,
+      "live_check": 0.86,
+      "mean_chars": 5361,
+      "server_p50_ms": 371,
+      "server_p95_ms": 598,
+      "note": "server times from replaying all 133 questions against brain.mcpbox.dev; stale is above the old ceiling by 2 cases: a correct 'Not OVH' line matches one case's loose pattern, inside the 0.03 tolerance"
     }
   ]
 }
