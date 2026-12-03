@@ -148,3 +148,7 @@ against its own WorkOS issuer and checks that the WorkOS user still exists.
 Brain and session permissions apply to that existing WorkOS ID. A Pokebots
 account without a link can sign in, and its resource list includes only
 resources permitted for its own account.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
