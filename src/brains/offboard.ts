@@ -18,7 +18,7 @@ export interface RemovedRepo {
  * without it, every brain that installation covers. Returns the ids removed.
  */
 export async function removeBrainsForInstallation(installationId: string, repos?: RemovedRepo[]): Promise<string[]> {
-  const { rows } = await db().query<BrainRow>('select * from brains where installation_id = $1', [installationId]);
+  const { rows } = await db().query<BrainRow>('select * from brains where installation_id = $1 order by id', [installationId]);
   const removed: string[] = [];
   for (const brain of rows) {
     if (repos && !repos.some((r) => r.owner.toLowerCase() === brain.repo_owner.toLowerCase() && r.name.toLowerCase() === brain.repo_name.toLowerCase())) {
