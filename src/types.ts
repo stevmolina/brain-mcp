@@ -9,6 +9,9 @@ export interface BrainRow {
   profile: unknown;
   last_indexed_commit: string | null;
   last_indexed_at: Date | null;
+  /** 'github' (default, pre-hosted rows) or 'hosted'. */
+  kind?: string;
+  hosted_slug?: string | null;
 }
 
 export interface ClaimRow {

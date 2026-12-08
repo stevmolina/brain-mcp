@@ -52,6 +52,7 @@ export function parseRepoSlug(slug: string): { owner: string; repo: string } {
  * refusal is a ToolRefusal, so the tool layer shows it as a plain message.
  */
 export async function registerBrain(caller: RegisterCaller, slug: string): Promise<RegisterResult> {
+  if (slug.trim().toLowerCase().startsWith('hosted/')) throw new ToolRefusal('The hosted/ prefix is reserved for hosted brains. Register a GitHub repo as owner/name instead.');
   const { owner, repo } = parseRepoSlug(slug);
   const config = loadConfig();
   const named = `${owner}/${repo}`;

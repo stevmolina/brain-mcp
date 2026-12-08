@@ -72,3 +72,15 @@ account) plus **each GitHub organization** whose repos hold brains you can read.
    one check per brain in it, not one per brain on the server.
 5. Extend the isolation test: a space query never returns a brain from another
    space or a brain the caller cannot read.
+
+## Phase 4: hosted brains (built behind a switch)
+
+Hosted brains serve users with no GitHub account. A hosted brain is still a
+git repo, a bare repo on our server disk, so indexing and claim parsing work
+unchanged and the database stays rebuildable from git for claims. Membership
+(owner, editor, viewer) and invites by verified email live in our database,
+are not derived from git, and are backed up. Hosted writes commit directly
+to the default branch and never touch sources/. The id prefix hosted/ is
+reserved, so a hosted id can never collide with a GitHub owner/repo id.
+GitHub brains are unchanged. Everything is off unless
+HOSTED_BRAINS_ENABLED=true and HOSTED_BRAINS_DIR points at a persistent volume.

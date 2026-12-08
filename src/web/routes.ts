@@ -58,6 +58,13 @@ export function mountWeb(app: express.Express, web: WebConfig, verifier: OAuthTo
   };
   app.get('/sessions', page);
   app.get('/s/:share', page);
+  const hostedPagePath = path.join(siteRoot, 'app', 'hosted.html');
+  const hostedHtml = existsSync(hostedPagePath) ? readFileSync(hostedPagePath, 'utf8') : null;
+  app.get('/brains', (req, res) => {
+    if (!webUser(req, web)) { res.redirect(302, `/login?next=${encodeURIComponent(req.originalUrl)}`); return; }
+    if (!hostedHtml) { res.status(404).type('text/plain').send('Hosted brains page not found.'); return; }
+    res.set('Cache-Control', 'no-store'); res.set('X-Frame-Options', 'DENY'); res.type('html').send(hostedHtml);
+  });
 
   const api = express.Router();
   api.use(express.json({ limit: '64kb' }));
@@ -81,8 +88,12 @@ export function mountWeb(app: express.Express, web: WebConfig, verifier: OAuthTo
     try {
       await handler(req, res, userId);
     } catch (error) {
-      if (error instanceof ShareRefused || error instanceof AmbiguousSession) {
-        res.status(400).json({ error: error.message });
+      if (error instanceof ShareRefused || error instanceof AmbiguousSession || (error as Error)?.name === 'ToolRefusal' || (error as { constructor?: { name?: string } })?.constructor?.name === 'ToolRefusal' || (error as Error)?.message?.startsWith('No brain')) {
+        res.status(400).json({ error: (error as Error).message });
+        return;
+      }
+      if ((error as { name?: string })?.name === 'Forbidden' || String(error).includes('available to you') || String(error).includes('Only the brain owner')) {
+        res.status(403).json({ error: (error as Error).message });
         return;
       }
       console.error(JSON.stringify({ level: 'error', at: 'web.api', path: req.path, message: String(error) }));
@@ -209,6 +220,50 @@ export function mountWeb(app: express.Express, web: WebConfig, verifier: OAuthTo
         shares.map(async ({ ownerId, ...s }) => ({ ...s, owner: (await workosProfile(ownerId))?.name ?? 'someone', link: shareLink(s.id) })),
       ),
     });
+  }));
+
+  api.get('/brains', route(async (_req, res, userId) => {
+    const { accessibleBrains } = await import('../auth/access.js');
+    const { brainSummary } = await import('../tools/brains.js');
+    const brains = (await accessibleBrains(userId)).map(brainSummary);
+    res.json({ brains });
+  }));
+  api.post('/brains', route(async (req, res, userId) => {
+    const { createHostedBrain } = await import('../hosted/create.js');
+    const body = (req.body ?? {}) as { name?: string; title?: string };
+    if (!body.name) { res.status(400).json({ error: 'name is required' }); return; }
+    const result = await createHostedBrain(userId, body.name, body.title);
+    res.status(201).json({ brain: result.brain.id, commit: result.commit, pages: result.pages, claims: result.claims });
+  }));
+  api.get('/brains/members', route(async (req, res, userId) => {
+    const { requireBrain } = await import('../auth/access.js');
+    const { listMembers, listInvites } = await import('../hosted/members.js');
+    const brain = await requireBrain(userId, str(req.query.brain));
+    res.json({ brain: brain.id, members: await listMembers(brain.id), invites: await listInvites(brain.id) });
+  }));
+  api.post('/brains/invite', route(async (req, res, userId) => {
+    const { requireBrainOwner } = await import('../auth/access.js');
+    const { inviteMember } = await import('../hosted/members.js');
+    const body = (req.body ?? {}) as { brain?: string; email?: string; role?: string };
+    const brain = await requireBrainOwner(userId, body.brain);
+    const invite = await inviteMember(brain.id, userId, body.email ?? '', body.role === 'editor' ? 'editor' : 'viewer');
+    res.status(201).json({ brain: brain.id, invite });
+  }));
+  api.post('/brains/members/role', route(async (req, res, userId) => {
+    const { requireBrainOwner } = await import('../auth/access.js');
+    const { setRole } = await import('../hosted/members.js');
+    const body = (req.body ?? {}) as { brain?: string; user_id?: string; role?: string };
+    const brain = await requireBrainOwner(userId, body.brain);
+    await setRole(brain.id, body.user_id ?? '', body.role === 'editor' ? 'editor' : 'viewer');
+    res.json({ brain: brain.id, user_id: body.user_id, role: body.role });
+  }));
+  api.post('/brains/members/remove', route(async (req, res, userId) => {
+    const { requireBrainOwner } = await import('../auth/access.js');
+    const { removeMember, revokeInvite } = await import('../hosted/members.js');
+    const body = (req.body ?? {}) as { brain?: string; user_id?: string; invite_id?: string };
+    const brain = await requireBrainOwner(userId, body.brain);
+    if (body.invite_id) await revokeInvite(brain.id, body.invite_id); else if (body.user_id) await removeMember(brain.id, body.user_id);
+    res.json({ brain: brain.id, removed: body.user_id ?? body.invite_id });
   }));
 
   app.use('/api', api);

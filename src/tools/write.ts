@@ -11,7 +11,8 @@
 import { z } from 'zod';
 import type { ToolRegistrar } from './registry.js';
 import type { ToolCallContext } from './registry.js';
-import { directWriteAllowed, githubLoginForWorkosUser, requireBrain } from '../auth/access.js';
+import { directWriteAllowed, githubLoginForWorkosUser, requireBrain, requireBrainWriter, canWriteHostedPrincipal } from '../auth/access.js';
+import { isHosted } from '../github/store.js';
 import { workosUserId } from '../auth/workos.js';
 import { commitDirect, openPullRequest, WriteRefused, type EditPlan, type WriteResult } from '../github/write.js';
 import { resolveProfile } from '../profiles/index.js';
@@ -37,6 +38,19 @@ export async function landEdit(
   plan: EditPlan,
   caller: { workosUserId: string; agent?: string | null },
 ): Promise<WriteResult> {
+  if (isHosted(brain)) {
+    if (!(await canWriteHostedPrincipal(brain, caller.workosUserId))) throw new WriteRefused(`You can read ${brain.id} but not write to it: a viewer cannot write. Ask an owner to make you an editor.`);
+    const { slugOfBrainId, commitHostedEdit } = await import('../hosted/store.js');
+    const { indexBrainAtCommit } = await import('../indexer/sync.js');
+    if (plan.page.includes('..') || plan.page.startsWith('/')) throw new WriteRefused(`Refusing to write outside the repo: ${plan.page}`);
+    const profile = resolveProfile(brain.profile);
+    const sourcesPrefix = `${profile.sourcesDir.replace(/\/$/, '')}/`;
+    if (plan.page === profile.sourcesDir || plan.page.startsWith(sourcesPrefix)) throw new WriteRefused(`Refusing to write to ${plan.page}: ${profile.sourcesDir}/ holds received evidence and is never written.`);
+    const slug = brain.hosted_slug ?? slugOfBrainId(brain.id);
+    const { sha } = await commitHostedEdit(slug, plan.page, plan.apply, plan.commitMessage);
+    await indexBrainAtCommit(brain, sha).catch((e: unknown) => console.error(JSON.stringify({ level: 'warn', at: 'hosted.reindex', brain: brain.id, message: String(e) })));
+    return { mode: 'commit', commit: { sha, url: '', branch: brain.default_branch, page: plan.page } };
+  }
   // Ask WorkOS for the login only when the switch is on; a PR needs no identity.
   if (resolveProfile(brain.profile).directWrites) {
     // A failed lookup must not fail the write: no login just means a pull request.
@@ -60,7 +74,7 @@ export function describeWrite(result: WriteResult, done: { committed: string; pr
     return [
       done.committed,
       '',
-      `Committed to ${commit.branch} ${commit.sha.slice(0, 7)} ${commit.url}`,
+      `Committed to ${commit.branch} ${commit.sha.slice(0, 7)}${commit.url ? ` ${commit.url}` : ''}`,
       `Page: ${commit.page}`,
       '',
       'Recorded in the brain repo. Search shows it once the push webhook reindexes that commit, usually within a minute.',

@@ -14,7 +14,42 @@ import { db } from '../db/client.js';
 import { appOctokit, githubLoginForAccountId, installationOctokit } from '../github/app.js';
 import { resolveProfile } from '../profiles/index.js';
 import { ToolRefusal } from '../tools/shared.js';
+import { hostedEnabled } from '../config.js';
+import { isHosted } from '../github/store.js';
+import { acceptInvitesFor, roleOf, type Role } from '../hosted/members.js';
+import { verifiedEmailOf } from './identity.js';
 import type { BrainRow } from '../types.js';
+
+export type { Role };
+
+/** Hosted role for a caller, materializing a verified-email invite first. Null means no access. */
+export async function hostedRole(brain: BrainRow, userId: string): Promise<Role | null> {
+  if (brain.owner_workos_user_id === userId) return 'owner';
+  if (isPokebotsPrincipal(userId)) return null;
+  let role = await roleOf(brain.id, userId);
+  if (role) return role;
+  if (isScopedPrincipal(userId)) return null;
+  const email = await verifiedEmailOf(userId).catch(() => null);
+  if (!email) return null;
+  await acceptInvitesFor(userId, email);
+  return roleOf(brain.id, userId);
+}
+
+export async function canReadHosted(brain: BrainRow, userId: string): Promise<boolean> {
+  return (await hostedRole(brain, userId)) !== null;
+}
+
+export async function canWriteHosted(brain: BrainRow, userId: string): Promise<boolean> {
+  const role = await hostedRole(brain, userId);
+  return role === 'owner' || role === 'editor';
+}
+
+export async function canWriteHostedPrincipal(brain: BrainRow, principal: string): Promise<boolean> {
+  const caller = await resolveCaller(principal);
+  if (!caller) return false;
+  if (isScopedPrincipal(principal)) return false;
+  return canWriteHosted(brain, caller.userId);
+}
 
 /** Denied access to a brain. A ToolRefusal, so the caller reads it as a tool
  * error and can correct the call rather than seeing a transport failure. */
@@ -195,6 +230,11 @@ export async function accessibleBrains(principal: string): Promise<BrainRow[]> {
   const allowed: BrainRow[] = [];
   for (const brain of rows) {
     if (caller.allow && !caller.allow.has(brain.id)) continue;
+    if (isHosted(brain)) {
+      if (!hostedEnabled()) continue;
+      if (brain.owner_workos_user_id === workosUserId || (await canReadHosted(brain, workosUserId))) allowed.push(brain);
+      continue;
+    }
     if (brain.owner_workos_user_id === workosUserId || (await canReadBrain(brain, login))) {
       allowed.push(brain);
     }
@@ -216,6 +256,11 @@ export async function requireBrain(principal: string, requested?: string): Promi
     const workosUserId = caller.userId;
     const brain = await getBrain(requested);
     if (!brain) throw denied;
+    if (isHosted(brain)) {
+      if (!hostedEnabled()) throw denied;
+      if (brain.owner_workos_user_id === workosUserId || (await canReadHosted(brain, workosUserId))) return brain;
+      throw denied;
+    }
     if (brain.owner_workos_user_id === workosUserId) return brain;
     const login = await githubLoginForWorkosUser(workosUserId);
     if (await canReadBrain(brain, login)) return brain;
@@ -242,10 +287,24 @@ export async function requireBrainWriter(principal: string, requested?: string):
   const brain = await requireBrain(principal, requested);
   const caller = await resolveCaller(principal);
   if (!caller) throw new Forbidden(`No brain "${brain.id}" is available to you.`);
+  if (isHosted(brain)) {
+    if (await canWriteHosted(brain, caller.userId)) return brain;
+    throw new Forbidden(`You can read ${brain.id} but not write to it: a viewer cannot write. Ask an owner to make you an editor.`);
+  }
   if (brain.owner_workos_user_id === caller.userId) return brain;
   const login = await githubLoginForWorkosUser(caller.userId);
   if (await canWriteBrain(brain, login)) return brain;
   throw new Forbidden(`You can read ${brain.id} but not write to it: adding files needs push access to its repo.`);
+}
+
+/** Owner-only gate for member management on hosted brains. */
+export async function requireBrainOwner(principal: string, requested?: string): Promise<BrainRow> {
+  const brain = await requireBrain(principal, requested);
+  const caller = await resolveCaller(principal);
+  if (!caller) throw new Forbidden(`No brain "${brain.id}" is available to you.`);
+  if (!isHosted(brain)) throw new Forbidden('Member management is only for hosted brains. GitHub brains use GitHub permissions.');
+  if ((await hostedRole(brain, caller.userId)) === 'owner') return brain;
+  throw new Forbidden('Only the brain owner can manage members.');
 }
 
 /**
@@ -271,6 +330,7 @@ export async function directWriteAllowed(
   workosUserId: string,
   githubLogin: string | null,
 ): Promise<boolean> {
+  if (isHosted(brain)) return canWriteHosted(brain, workosUserId);
   if (!resolveProfile(brain.profile).directWrites) return false;
   // A scoped token is a bot acting for its owner on a few brains. Its writes
   // are proposals a person reviews, never commits to main.

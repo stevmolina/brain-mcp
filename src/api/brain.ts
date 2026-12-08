@@ -1,4 +1,5 @@
 import { requireBrain } from '../auth/access.js';
+import { isHosted } from '../github/store.js';
 import { installationOctokit } from '../github/app.js';
 import { validatePath } from '../files/paths.js';
 import { resolveCommit } from '../github/repo.js';
@@ -7,6 +8,14 @@ import { ToolRefusal } from '../tools/shared.js';
 /** Resolve access before using the installation credential for any repo read. */
 export async function brainOverview(userId: string, requested?: string) {
   const brain = await requireBrain(userId, requested);
+  if (isHosted(brain)) {
+    const { slugOfBrainId, hostedTree, hostedRecentCommits, hostedHead } = await import('../hosted/store.js');
+    const slug = brain.hosted_slug ?? slugOfBrainId(brain.id);
+    const commit = await hostedHead(slug);
+    const pages = await hostedTree(slug);
+    const changes = await hostedRecentCommits(slug, 20);
+    return { brain: brain.id, commit, pages: pages.map((e) => ({ path: e.path, sha: null, bytes: e.bytes })), recent_changes: changes.map((c) => ({ sha: c.sha, message: c.message, date: c.date, url: '' })), last_indexed_commit: brain.last_indexed_commit, last_indexed_at: brain.last_indexed_at };
+  }
   if (!brain.installation_id) throw new ToolRefusal('This brain has no GitHub installation.');
   const github = await installationOctokit(brain.installation_id);
   const repo = { owner: brain.repo_owner, repo: brain.repo_name };
@@ -34,6 +43,13 @@ export async function readPage(userId: string, requested: string | undefined, pa
   const brain = await requireBrain(userId, requested);
   const path = validatePath(pagePath);
   if (!/\.md$/i.test(path)) throw new ToolRefusal('A page must have a .md path.');
+  if (isHosted(brain)) {
+    const { slugOfBrainId, readHostedPage } = await import('../hosted/store.js');
+    const slug = brain.hosted_slug ?? slugOfBrainId(brain.id);
+    const page = await readHostedPage(slug, path, brain.default_branch);
+    if (!page.sha) throw new ToolRefusal('The page is not a text file within the size limit.');
+    return { brain: brain.id, path, sha: page.sha, text: page.content, url: `brain://${brain.id}/${path}` };
+  }
   if (!brain.installation_id) throw new ToolRefusal('This brain has no GitHub installation.');
   const github = await installationOctokit(brain.installation_id);
   const { data } = await github.request('GET /repos/{owner}/{repo}/contents/{path}', {

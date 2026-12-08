@@ -23,9 +23,10 @@ export function toClaimView(brain: Pick<BrainRow, 'id' | 'repo_owner' | 'repo_na
     superseded_by: row.superseded_by,
     // Page paths carry spaces and other characters GitHub needs percent-encoded,
     // and the link is the whole point of returning provenance.
-    url:
-      `https://github.com/${brain.repo_owner}/${brain.repo_name}/blob/${row.commit_sha}/` +
-      `${row.page_path.split('/').map(encodeURIComponent).join('/')}#L${row.line}`,
+    url: brain.id.startsWith('hosted/')
+      ? `brain://${brain.id}/${row.page_path.split('/').map(encodeURIComponent).join('/')}#L${row.line}`
+      : `https://github.com/${brain.repo_owner}/${brain.repo_name}/blob/${row.commit_sha}/` +
+        `${row.page_path.split('/').map(encodeURIComponent).join('/')}#L${row.line}`,
     ...(hit.match
       ? {
           match: hit.match,

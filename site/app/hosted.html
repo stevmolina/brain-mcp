@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Your brains · Agent Brain</title>
+<style>
+body{font-family:system-ui,sans-serif;max-width:760px;margin:2rem auto;padding:0 1rem;color:#1a1a1a}
+input,select,button{font:inherit;padding:.5rem;margin:.25rem 0}
+button{background:#111;color:#fff;border:0;border-radius:6px;cursor:pointer;padding:.5rem 1rem}
+.card{border:1px solid #ddd;border-radius:8px;padding:1rem;margin:.75rem 0}
+.muted{color:#666}.error{color:#b00020}
+</style>
+</head>
+<body>
+<header><a href="/sessions">Your chats</a> · <strong>Your brains</strong>
+<form method="post" action="/logout" style="display:inline;float:right"><button type="submit">Sign out</button></form></header>
+<h1>Your brains</h1>
+<p class="muted">Hosted brains need no GitHub account. You own them; invite people by email.</p>
+<section class="card">
+<h2>Create a hosted brain</h2>
+<form id="create">
+<label>Name (lowercase, dashes) <input id="name" required pattern="[a-z0-9][a-z0-9-]{1,62}"></label><br>
+<label>Title <input id="title"></label><br>
+<button type="submit">Create brain</button>
+</form>
+<p id="create-msg" role="status"></p>
+</section>
+<section>
+<h2>Brains you can reach</h2>
+<div id="list">Loading...</div>
+</section>
+<section class="card">
+<h2>Invite a member</h2>
+<form id="invite">
+<label>Brain id <input id="ibrain" required placeholder="hosted/field-notes"></label><br>
+<label>Email <input id="iemail" type="email" required></label><br>
+<label>Role <select id="irole"><option>viewer</option><option>editor</option></select></label><br>
+<button type="submit">Send invite</button>
+</form>
+<p id="invite-msg" role="status"></p>
+</section>
+<script>
+async function api(path, opts) {
+  const r = await fetch(path, { headers: { 'content-type': 'application/json' }, ...opts });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || r.status);
+  return data;
+}
+async function load() {
+  const el = document.getElementById('list');
+  try {
+    const data = await api('/api/brains');
+    el.innerHTML = data.brains.length ? '' : '<p class="muted">No brains yet.</p>';
+    for (const b of data.brains) {
+      const div = document.createElement('div'); div.className = 'card';
+      div.innerHTML = '<strong></strong> <span class="muted"></span><div class="muted members"></div>';
+      div.querySelector('strong').textContent = b.id;
+      div.querySelector('span').textContent = b.kind || 'github';
+      try { const m = await api('/api/brains/members?brain=' + encodeURIComponent(b.id)); div.querySelector('.members').textContent = m.members.map(x => (x.email || x.user_id) + ' (' + x.role + ')').join(', '); } catch {}
+      el.appendChild(div);
+    }
+  } catch (e) { el.innerHTML = '<p class="error">' + e.message + '</p>'; }
+}
+document.getElementById('create').addEventListener('submit', async (ev) => {
+  ev.preventDefault(); const msg = document.getElementById('create-msg');
+  try { const d = await api('/api/brains', { method: 'POST', body: JSON.stringify({ name: document.getElementById('name').value, title: document.getElementById('title').value }) }); msg.textContent = 'Created ' + d.brain; load(); }
+  catch (e) { msg.textContent = e.message; msg.className = 'error'; }
+});
+document.getElementById('invite').addEventListener('submit', async (ev) => {
+  ev.preventDefault(); const msg = document.getElementById('invite-msg');
+  try { const d = await api('/api/brains/invite', { method: 'POST', body: JSON.stringify({ brain: document.getElementById('ibrain').value, email: document.getElementById('iemail').value, role: document.getElementById('irole').value }) }); msg.textContent = 'Invited ' + d.invite.email + ' as ' + d.invite.role; load(); }
+  catch (e) { msg.textContent = e.message; msg.className = 'error'; }
+});
+load();
+</script>
+</body>
+</html>
