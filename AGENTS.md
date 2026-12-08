@@ -404,6 +404,24 @@ OVH Dokploy API. `SESSIONS_DATABASE_URL` is set in
 `prd` only: in `dev` the tests fall back to `DATABASE_URL` and write fixture
 rows, so never point `dev` at the real sessions database.
 
+## Self-serve brains
+
+A signed-in user registers their own repo with `register_brain` (`src/brains/register.ts`,
+`test/register.test.ts`). Two facts are asked of GitHub: the `mcpbox-brain` App is
+installed on the repo, and the caller's login has `admin` there. A refusal that is a
+GitHub question says so and, for the App, gives the install link. A repo someone else
+already registered is never taken over; a caller without admin gets the same "need admin"
+answer whether or not the repo is a brain. Caps are config: `MAX_BRAINS_PER_USER` (5) and
+`MAX_BRAIN_REPO_KB` (51200, GitHub's `size`). A failed first index deletes the row.
+Tokens scoped to brains and bots cannot register.
+
+Uninstall: the `installation` (`deleted`) and `installation_repositories` (`removed`)
+webhooks remove the brains that installation covers (`src/brains/offboard.ts`,
+`test/installation-webhook.test.ts`). R2 files are kept; nothing sweeps them yet.
+These events arrive only if the App subscribes to them: the App's event list must
+include Installation and Installation repositories, which is a setting in the App's
+GitHub page, not in this repo.
+
 ## Open, deliberately
 
 - **No embedding provider.** Sending tenant text to an outside embedding API

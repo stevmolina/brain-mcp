@@ -14,7 +14,7 @@ Each brain keeps files that are not markdown (a spreadsheet, an export) in one R
 bucket, under `<brain id>/<path>`. Read needs repo read access, add needs push
 access, and adding never overwrites. Details are in AGENTS.md under Files.
 
-## Phase 2: self-serve brains
+## Phase 2: self-serve brains (built, see AGENTS.md "Self-serve brains")
 
 Today only the admin command `pnpm register-brain` turns a repo into a brain. In
 phase 2 a signed-in user does it for their own repo.

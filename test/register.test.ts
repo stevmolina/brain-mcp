@@ -141,7 +141,7 @@ describe('register_brain', () => {
     await seed(`${OWNER}/notes`, ALICE);
     github({ permission: 'admin', size: 120 });
     await expect(registerBrain({ workosUserId: MALLORY, githubLogin: 'mallory' }, `${OWNER}/notes`)).rejects.toThrow(
-      /already registered/,
+      /may already be registered/,
     );
     expect(await brainOwner(`${OWNER}/notes`)).toBe(ALICE);
     expect(indexBrainAtCommit).not.toHaveBeenCalled();
