@@ -11,10 +11,13 @@
  */
 import { z } from 'zod';
 import type { ToolRegistrar } from './registry.js';
-import { accessibleBrains } from '../auth/access.js';
+import { accessibleBrains, githubLoginForWorkosUser } from '../auth/access.js';
+import { isPokebotsPrincipal } from '../auth/pokebots.js';
+import { isScopedPrincipal } from '../auth/tokens.js';
 import { workosUserId } from '../auth/workos.js';
 import { isoDay } from '../dates.js';
-import { handling, textResult } from './shared.js';
+import { registerBrain } from '../brains/register.js';
+import { ToolRefusal, handling, textResult } from './shared.js';
 import type { BrainRow } from '../types.js';
 
 export interface BrainSummary {
@@ -53,6 +56,29 @@ export async function listBrains(workosUserId: string) {
   );
 }
 
+/**
+ * The register_brain result for one caller. Only a person signed in with a
+ * linked GitHub account may register: a token limited to some brains, or a bot,
+ * cannot make a new one. Exported so tests can call it without a transport.
+ */
+export async function registerBrainForCaller(principal: string, repo: string) {
+  if (isScopedPrincipal(principal) || isPokebotsPrincipal(principal)) {
+    throw new ToolRefusal('Only a person signed in with their own account can register a brain. Sign in to register it.');
+  }
+  const login = await githubLoginForWorkosUser(principal);
+  if (!login) {
+    throw new ToolRefusal('Link a GitHub account to your sign-in first, then try again.');
+  }
+  const result = await registerBrain({ workosUserId: principal, githubLogin: login }, repo);
+  return textResult(
+    [
+      `Registered ${result.brainId} (branch ${result.branch}, commit ${result.commit.slice(0, 7)}).`,
+      `Indexed ${result.pages} pages and ${result.claims} claims. Pass \`brain\` ${result.brainId} to the other tools.`,
+    ].join('\n'),
+    { brain: result.brainId, branch: result.branch, commit: result.commit, pages: result.pages, claims: result.claims },
+  );
+}
+
 export function registerBrainTools(server: ToolRegistrar): void {
   server.registerTool(
     'list_brains',
@@ -65,6 +91,22 @@ export function registerBrainTools(server: ToolRegistrar): void {
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
     handling(async (_args, mcp) => listBrains(workosUserId(mcp.http?.authInfo))),
+  );
+
+  server.registerTool(
+    'register_brain',
+    {
+      title: 'Register a brain',
+      description:
+        'Make a GitHub repo you administer into a brain you own, then index it once. ' +
+        'The mcpbox-brain GitHub App must already be installed on the repo; if it is not, the answer gives the install link. ' +
+        'Later pushes to the default branch keep it current. Call it when the user asks to add their own repo as a brain.',
+      inputSchema: z.object({
+        repo: z.string().describe('The repo as owner/name, for example acme/notes.'),
+      }),
+      annotations: { readOnlyHint: false, openWorldHint: false },
+    },
+    handling(async (args, mcp) => registerBrainForCaller(workosUserId(mcp.http?.authInfo), args.repo)),
   );
 
   server.registerResource?.(

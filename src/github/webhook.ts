@@ -8,6 +8,7 @@ import type { Request, Response } from 'express';
 import { loadConfig } from '../config.js';
 import { db } from '../db/client.js';
 import { indexBrainAtCommit } from '../indexer/sync.js';
+import { removeBrainsForInstallation } from '../brains/offboard.js';
 import type { BrainRow } from '../types.js';
 
 export function verifySignature(rawBody: Buffer, signatureHeader: string | undefined, secret: string): boolean {
@@ -25,6 +26,12 @@ interface PushPayload {
   installation?: { id?: number };
 }
 
+interface InstallationPayload {
+  action?: string;
+  installation?: { id?: number };
+  repositories_removed?: Array<{ full_name?: string }>;
+}
+
 export async function handleGithubWebhook(req: Request, res: Response): Promise<void> {
   const config = loadConfig();
   const rawBody = req.body as Buffer;
@@ -37,6 +44,31 @@ export async function handleGithubWebhook(req: Request, res: Response): Promise<
   const event = req.header('x-github-event');
   if (event === 'ping') {
     res.status(200).json({ ok: true });
+    return;
+  }
+  if (event === 'installation' || event === 'installation_repositories') {
+    // Uninstalling the App, or taking a repo out of it, unregisters the brain.
+    // The repo is out of reach from that moment, so the rows go with it.
+    const payload = JSON.parse(rawBody.toString('utf8')) as InstallationPayload;
+    const installationId = payload.installation?.id;
+    if (!installationId) {
+      res.status(400).json({ error: 'incomplete installation payload' });
+      return;
+    }
+    let removed: string[] = [];
+    if (event === 'installation' && payload.action === 'deleted') {
+      removed = await removeBrainsForInstallation(String(installationId));
+    } else if (event === 'installation_repositories' && payload.action === 'removed') {
+      const repos = (payload.repositories_removed ?? []).flatMap((r) => {
+        const [owner, name] = (r.full_name ?? '').split('/');
+        return owner && name ? [{ owner, name }] : [];
+      });
+      removed = await removeBrainsForInstallation(String(installationId), repos);
+    }
+    if (removed.length > 0) {
+      console.log(JSON.stringify({ level: 'info', at: 'webhook', event, action: payload.action, removed }));
+    }
+    res.status(202).json({ event, action: payload.action, removed });
     return;
   }
   if (event !== 'push') {

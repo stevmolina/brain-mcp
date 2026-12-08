@@ -29,6 +29,12 @@ export interface Config {
   accessCacheTtlMs: number;
   staleLiveDays: number;
   environment: string;
+  /** Self-serve brains: how many one WorkOS user may register. */
+  maxBrainsPerUser: number;
+  /** Self-serve brains: largest repo (GitHub's `size`, in KB) the indexer will read. */
+  maxBrainRepoKb: number;
+  /** The App's slug, for the install link a refusal hands out. */
+  githubAppSlug: string;
 }
 
 let cached: Config | undefined;
@@ -59,6 +65,10 @@ export function loadConfig(): Config {
     accessCacheTtlMs: Number(optional('ACCESS_CACHE_TTL_MS', '60000')),
     staleLiveDays: Number(optional('STALE_LIVE_DAYS', '90')),
     environment: optional('DOPPLER_CONFIG', 'dev'),
+    maxBrainsPerUser: Number(optional('MAX_BRAINS_PER_USER', '5')),
+    // 50 MB. The indexer holds the whole tarball in memory while it reads it.
+    maxBrainRepoKb: Number(optional('MAX_BRAIN_REPO_KB', '51200')),
+    githubAppSlug: optional('GITHUB_APP_SLUG', 'mcpbox-brain'),
   };
 
   return cached;
