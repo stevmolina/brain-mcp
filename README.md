@@ -153,6 +153,15 @@ HOSTED_MAX_PAGE_KB. Production setup: mount the volume, set those variables,
 enable email sign-in in WorkOS AuthKit, run pnpm migrate, and schedule the
 hosted backup. With the switch off, nothing changes.
 
+## Chat upload and tokens
+
+A person can make their own token with create_my_token (MCP) or POST
+/api/v1/tokens (REST), list it with list_my_tokens, and revoke it with
+revoke_my_token. The sessions CLI can then upload chats with POST
+/api/v1/sessions/upload or the upload_sessions tool, with no database
+login: the owner is taken from the token, at most 50 chats and 256 KB
+per chat. The direct database mode of the CLI keeps working unchanged.
+
 ### Pokebots sign-in
 
 Set `POKEBOTS_INTEGRATION_PUBLIC_KEY` to the account API's public RSA PEM to

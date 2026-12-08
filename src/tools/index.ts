@@ -2,6 +2,7 @@ import { McpServer } from '@modelcontextprotocol/server';
 import { brainFilesFromEnv } from '../files/index.js';
 import { registerBrainTools } from './brains.js';
 import { registerHostedTools } from './hosted.js';
+import { registerTokenTools } from './tokens.js';
 import { registerContextTool } from './context.js';
 import { registerFileTools } from './files.js';
 import { registerReadTools } from './read.js';
@@ -103,4 +104,5 @@ export function registerOperations(server: ToolRegistrar, ctx: ToolContext): voi
   registerWriteTools(server, ctx);
   if (files) registerFileTools(server, files);
   if (sessions) registerSessionTools(server);
+  registerTokenTools(server);
 }
