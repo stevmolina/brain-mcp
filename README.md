@@ -162,6 +162,16 @@ revoke_my_token. The sessions CLI can then upload chats with POST
 login: the owner is taken from the token, at most 50 chats and 256 KB
 per chat. The direct database mode of the CLI keeps working unchanged.
 
+## Limits and backups
+
+RATE_LIMIT_PER_MINUTE (default 600) caps REST requests per account. Hosted
+caps are in the Hosted brains section above. Back up hosted brains with
+pnpm backup-hosted <dir> on a schedule (cron or Dokploy); with R2 set, the
+same run also uploads to the bucket. Restore with pnpm restore-hosted <dir>
+after pointing HOSTED_BRAINS_DIR at a fresh volume. The restore path is
+covered by test/hosted-backup.test.ts, which deletes the repo and the rows
+and restores both.
+
 ### Pokebots sign-in
 
 Set `POKEBOTS_INTEGRATION_PUBLIC_KEY` to the account API's public RSA PEM to

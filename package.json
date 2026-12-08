@@ -24,7 +24,9 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "eval:sessions": "tsx scripts/eval-sessions.ts",
     "eval:context": "tsx scripts/eval-context.ts",
-    "index-sessions": "tsx scripts/index-sessions.ts"
+    "index-sessions": "tsx scripts/index-sessions.ts",
+    "backup-hosted": "tsx scripts/backup-hosted.ts",
+    "restore-hosted": "tsx scripts/restore-hosted.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1158.0",
