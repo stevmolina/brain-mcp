@@ -454,10 +454,10 @@ only the owner segment of a brain id is refused for a leading underscore
 (GitHub logins cannot start with one), so a repo named _notes and a file
 named _index.md both work, and no file key can start with _backups/.
 Restore (pnpm restore-hosted <dir>, or --from-r2 <date>) refuses a target
-that already holds hosted brains, and refuses to restore access tokens
-into a non-empty tokens table, unless --force-empty-target is passed
-(the flag then replaces the tokens table and allows the brains restore);
-it fails loudly when a bare repo already exists on disk, nulls
+that already holds hosted brains unless --force-empty-target is passed.
+It never writes into a tokens table that has rows, even when forced (a
+revoked token would come back, and newer tokens would be lost), so users make
+new tokens after a disaster restore. It fails loudly when a bare repo already exists on disk, nulls
 last_indexed_commit and reindexes, and restores access token rows
 (hashes only). Chat upload counts body plus turns jsonb against the
 quota, in one transaction, and the token cap is checked under the same
@@ -474,3 +474,13 @@ RATE_LIMIT_SENSITIVE_PER_MINUTE (MCP and REST sensitive calls).
   outside provider without asking.
 - The reconciler records findings only. Turning a finding into a proposed edit
   goes through the write path, which opens a pull request.
+
+## Hosted brains in production (live since 2026-12-09)
+
+On: `HOSTED_BRAINS_ENABLED=true` and `HOSTED_BRAINS_DIR=/data/hosted` in the Dokploy app
+env, a Dokploy volume `brain-hosted` mounted at `/data/hosted` (the image creates that
+folder owned by the node user). Backups: `~/bin/brain-hosted-backup.sh` on the OVH host
+runs daily at 04:30 UTC from the user crontab, log `~/brain-hosted-backup.log`; it runs
+`dist/scripts/backup-hosted.js` inside the container and uploads to R2 under
+`_backups/<date>/`. Sign-in is still the WorkOS staging environment, so sign-in emails
+say [STAGING] and the consent page calls Agent Brain "unverified".
