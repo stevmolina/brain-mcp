@@ -82,7 +82,48 @@ describe('signed out', () => {
     expect(url.searchParams.get('redirect_uri')).toBe('https://brain.mcpbox.dev/auth/callback');
     expect(url.searchParams.get('code_challenge_method')).toBe('S256');
     expect(url.searchParams.get('resource')).toBe('https://brain.mcpbox.dev/mcp');
+    expect(url.searchParams.has('prompt')).toBe(false);
     expect(res.headers.get('set-cookie')).toMatch(/bm_oauth=.*HttpOnly; SameSite=Lax; Secure/);
+  });
+
+  it('logout clears the session and prompts for sign-in on the next login', async () => {
+    const logout = await fetch(`${base}/logout`, {
+      method: 'POST',
+      headers: { origin: web.publicOrigin, cookie: cookie('user_web_test_owner') },
+      redirect: 'manual',
+    });
+    expect(logout.status).toBe(303);
+    expect(logout.headers.get('location')).toBe('/');
+    const cookies = logout.headers.getSetCookie();
+    expect(cookies).toContain('bm_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax; Secure');
+    const marker = cookies.find((value) => value.startsWith('bm_signed_out='))!;
+    expect(marker).toMatch(/; Path=\/login; Max-Age=600; HttpOnly; SameSite=Lax; Secure$/);
+
+    const login = await fetch(`${base}/login`, {
+      headers: { cookie: marker.split(';')[0] },
+      redirect: 'manual',
+    });
+    expect(login.status).toBe(302);
+    expect(new URL(login.headers.get('location')!).searchParams.get('prompt')).toBe('login');
+    expect(login.headers.getSetCookie()).toContain('bm_signed_out=; Path=/login; Max-Age=0; HttpOnly; SameSite=Lax; Secure');
+  });
+
+  it('login ignores a forged logout marker', async () => {
+    const res = await fetch(`${base}/login`, {
+      headers: { cookie: 'bm_signed_out=forged.invalid' },
+      redirect: 'manual',
+    });
+    expect(new URL(res.headers.get('location')!).searchParams.has('prompt')).toBe(false);
+  });
+
+  it('logout refuses a cross-origin post', async () => {
+    const res = await fetch(`${base}/logout`, {
+      method: 'POST',
+      headers: { origin: 'https://evil.example', cookie: cookie('user_web_test_owner') },
+      redirect: 'manual',
+    });
+    expect(res.status).toBe(403);
+    expect(res.headers.getSetCookie()).toEqual([]);
   });
 
   it('serves the client metadata document AuthKit reads', async () => {
