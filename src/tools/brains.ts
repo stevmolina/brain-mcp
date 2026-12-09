@@ -41,7 +41,7 @@ export function brainSummary(brain: BrainRow): BrainSummary {
   };
 }
 
-const githubSignIn = 'Sign out and sign in with GitHub using the same email. Then call register_brain with owner/repo.';
+const githubSignIn = 'If you already linked GitHub, try again in a minute. Otherwise, sign out and sign in with GitHub using the same email. Then call register_brain with owner/repo.';
 const createHostedBrain = 'Call create_brain to make a hosted brain. It needs no GitHub account.';
 
 /** The list_brains result for one caller. Exported so tests can call it without a transport. */
@@ -55,7 +55,7 @@ export async function listBrains(workosUserId: string) {
           `Install the GitHub App (${installUrl()}) on a markdown repo you administer. Then call register_brain with owner/repo.`,
         ]
       : [
-          'You have no brains yet. This sign-in has no GitHub account, so GitHub repos cannot be matched to it.',
+          "You have no brains yet. We couldn't find a GitHub account for this sign-in, so we couldn't match any GitHub repos.",
           githubSignIn,
         ];
     if (hostedEnabled()) steps.push(createHostedBrain);

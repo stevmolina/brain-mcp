@@ -23,11 +23,12 @@ describe('brain onboarding', () => {
     const result = await listBrains('user_example');
     expect(result.structuredContent).toEqual({ brains: [] });
     const message = result.content[0]!.text;
-    expect(message).toContain('This sign-in has no GitHub account, so GitHub repos cannot be matched to it.');
-    expect(message).toContain('Sign out and sign in with GitHub using the same email. Then call register_brain with owner/repo.');
+    expect(message).toContain("We couldn't find a GitHub account for this sign-in, so we couldn't match any GitHub repos.");
+    expect(message).toContain('If you already linked GitHub, try again in a minute.');
+    expect(message).toContain('Otherwise, sign out and sign in with GitHub using the same email. Then call register_brain with owner/repo.');
     expect(message.includes('Call create_brain')).toBe(hosted);
     await expect(registerBrainForCaller('user_example', 'example/notes')).rejects.toThrow(
-      /Sign out and sign in with GitHub using the same email/,
+      /sign out and sign in with GitHub using the same email/,
     );
   });
 
