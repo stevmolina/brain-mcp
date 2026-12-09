@@ -61,7 +61,7 @@ async function load() {
       try { const m = await api('/api/brains/members?brain=' + encodeURIComponent(b.id)); div.querySelector('.members').textContent = m.members.map(x => (x.email || x.user_id) + ' (' + x.role + ')').join(', '); } catch {}
       el.appendChild(div);
     }
-  } catch (e) { el.innerHTML = '<p class="error">' + e.message + '</p>'; }
+  } catch (e) { el.textContent = ''; const p = document.createElement('p'); p.className = 'error'; p.textContent = e.message; el.appendChild(p); }
 }
 document.getElementById('create').addEventListener('submit', async (ev) => {
   ev.preventDefault(); const msg = document.getElementById('create-msg');

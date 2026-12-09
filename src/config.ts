@@ -118,6 +118,11 @@ export function loadHostedConfig(env: NodeJS.ProcessEnv = process.env): HostedCo
 }
 
 export const HOSTED_PREFIX = 'hosted/';
+/** Backup keys live under a prefix no GitHub login or brain id can claim. */
+export const BACKUP_PREFIX = '_backups/';
+export function backupBucket(env: NodeJS.ProcessEnv = process.env): string | null {
+  return env.R2_BACKUP_BUCKET || env.R2_BUCKET || null;
+}
 
 export function isHostedBrainId(id: string): boolean {
   return id.startsWith(HOSTED_PREFIX);

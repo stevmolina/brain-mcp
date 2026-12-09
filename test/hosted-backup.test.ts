@@ -61,6 +61,13 @@ describe('hosted backup and restore', () => {
     expect((await requireBrain('user_backup_viewer', BRAIN)).id).toBe(BRAIN);
     const page = await readHostedPage('backup-notes', 'wiki/index.md');
     expect(page.content).toContain('Backup Notes');
+    // Finding 8: the index is rebuilt, not left with a restored commit and no rows.
+    const { rows: claims } = await db().query('select count(*) as n from pages where brain_id = $1', [BRAIN]);
+    expect(Number(claims[0].n)).toBeGreaterThan(0);
+    const { rows: brainRows } = await db().query('select last_indexed_commit from brains where id = $1', [BRAIN]);
+    expect(brainRows[0].last_indexed_commit).toBeTruthy();
+    // Finding 8: restoring over a live brain is refused.
+    await expect(restoreHostedFromDir(backupDir)).rejects.toThrow(/empty database/);
   });
 
   it('rate limits after the configured count', () => {

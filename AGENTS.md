@@ -431,10 +431,26 @@ database and are covered by the hosted backup. Roles are owner, editor and
 viewer. An invite grants access only to a signed-in user whose verified
 WorkOS email matches, checked on every request, so removal is immediate.
 Scoped tokens and Pokebots principals cannot write or manage members.
+Any personal access token (scoped or not) is marked viaToken: token
+management, member and invite management, create_brain and register_brain
+need a real WorkOS sign-in, because a leaked hook token must not be able to
+mint more tokens or invite itself back after revocation. Tokens may still
+read, search, write claims and (unscoped only) upload chats; a scoped token
+owns no chats and cannot upload. With HOSTED_BRAINS_ENABLED unset, the
+token, upload and hosted tools and routes are not registered at all.
 GitHub brains keep GitHub as their only permission list. Turn it on with
 HOSTED_BRAINS_ENABLED=true plus the limits in README. Production also needs
-a persistent volume at HOSTED_BRAINS_DIR, WorkOS email sign-in enabled, and
-the backup schedule running.
+git in the image (the final stage installs it), a persistent volume mounted
+at HOSTED_BRAINS_DIR (hosted repos live only there; a restart without the
+volume loses them; the volume must be writable by the node user), WorkOS email sign-in enabled, and the backup schedule
+running. Backups go to R2_BACKUP_BUCKET when set, else R2_BUCKET, always
+under the reserved prefix _backups/<date>/, which no GitHub login or brain
+id can claim (ids and file paths starting with _ are refused). Restore
+(pnpm restore-hosted <dir>, or --from-r2 <date>) refuses a target that
+already holds hosted brains, nulls last_indexed_commit and reindexes, and
+restores access token rows (hashes only). New env: R2_BACKUP_BUCKET,
+MAX_TOKENS_PER_USER, CHAT_STORAGE_MAX_BYTES_PER_OWNER,
+RATE_LIMIT_SENSITIVE_PER_MINUTE (MCP and REST sensitive calls).
 
 ## Open, deliberately
 

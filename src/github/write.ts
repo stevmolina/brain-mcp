@@ -63,17 +63,27 @@ export interface EditPlan {
   details?: string[];
 }
 
-function assertWritablePage(brain: BrainRow, page: string): void {
+export function sanitizeClaimValue(value: string): string {
+  return value.replace(/[\r\n]+/g, ' ').replace(/-->/g, ' ');
+}
+export function assertWritablePage(brain: BrainRow, page: string): string {
   const profile = resolveProfile(brain.profile);
-  const normalized = page.replace(/^\.?\//, '');
-  if (normalized.includes('..')) throw new WriteRefused(`Refusing to write outside the repo: ${page}`);
-  if (!normalized.endsWith('.md')) throw new WriteRefused(`Claims live in markdown; refusing to write ${page}`);
-  const sourcesPrefix = `${profile.sourcesDir.replace(/\/$/, '')}/`;
-  if (normalized === profile.sourcesDir || normalized.startsWith(sourcesPrefix)) {
+  if (page.includes('\\') || /[\r\n]/.test(page)) throw new WriteRefused(`Refusing to write outside the repo: ${page}`);
+  let normalized = page;
+  while (normalized.startsWith('./')) normalized = normalized.slice(2);
+  if (normalized.startsWith('/')) throw new WriteRefused(`Refusing to write outside the repo: ${page}`);
+  const segments = normalized.split('/');
+  if (segments.some((s) => s === '' || s === '.' || s === '..')) throw new WriteRefused(`Refusing to write outside the repo: ${page}`);
+  if (segments.some((s) => s.toLowerCase() === '.git')) throw new WriteRefused(`Refusing to write into .git: ${page}`);
+  if (!normalized.toLowerCase().endsWith('.md')) throw new WriteRefused(`Claims live in markdown; refusing to write ${page}`);
+  const sourcesPrefix = `${profile.sourcesDir.replace(/\/$/, '')}/`.toLowerCase();
+  const lower = normalized.toLowerCase();
+  if (lower === profile.sourcesDir.toLowerCase() || lower.startsWith(sourcesPrefix)) {
     throw new WriteRefused(
       `Refusing to write to ${page}: ${profile.sourcesDir}/ holds received evidence and is never written.`,
     );
   }
+  return normalized;
 }
 
 function isConflict(error: unknown): boolean {
@@ -108,7 +118,7 @@ async function readPage(
 
 /** Opens a pull request carrying one markdown edit. Returns the PR, never a merge. */
 export async function openPullRequest(brain: BrainRow, plan: EditPlan): Promise<PullRequestResult> {
-  assertWritablePage(brain, plan.page);
+  plan = { ...plan, page: assertWritablePage(brain, plan.page) };
   if (!brain.installation_id) {
     throw new WriteRefused(
       `The ${brain.id} brain has no GitHub App installation; writes are unavailable until it is installed.`,
@@ -177,7 +187,7 @@ export async function commitDirect(
   plan: EditPlan,
   author: WriteAuthor,
 ): Promise<WriteResult> {
-  assertWritablePage(brain, plan.page);
+  plan = { ...plan, page: assertWritablePage(brain, plan.page) };
   if (!brain.installation_id) {
     throw new WriteRefused(
       `The ${brain.id} brain has no GitHub App installation; writes are unavailable until it is installed.`,

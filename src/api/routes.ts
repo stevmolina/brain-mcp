@@ -9,7 +9,7 @@ import { registerOperations } from '../tools/index.js';
 import { OperationRegistry, type Operation } from '../tools/registry.js';
 import { ToolRefusal } from '../tools/shared.js';
 import { brainOverview, readPage } from './brain.js';
-import { checkRate } from '../limits/rate.js';
+import { checkRate, checkSensitiveRate } from '../limits/rate.js';
 
 /** Brain ids contain a slash, so they are query/body fields rather than URL segments. */
 export const endpoints = [
@@ -133,6 +133,10 @@ export function mountRest(app: express.Express, verifier: OAuthTokenVerifier) {
     const key = (req as { auth?: { extra?: { workosUserId?: string } } }).auth?.extra?.workosUserId ?? req.ip ?? 'unknown';
     const verdict = checkRate(`rest:${key}`);
     if (!verdict.ok) { res.set('Retry-After', String(verdict.retryAfterSeconds)); failure(res, 429, 'rate_limited', 'Too many requests. Try again in a minute.'); return; }
+    if (req.method !== 'GET' && ['/tokens', '/sessions/upload', '/brains/hosted', '/brains/hosted/invite'].some((p) => req.path.startsWith(p))) {
+      const s = checkSensitiveRate(`rest:${key}:${req.path}`);
+      if (!s.ok) { res.set('Retry-After', String(s.retryAfterSeconds)); failure(res, 429, 'rate_limited', 'Too many requests. Try again in a minute.'); return; }
+    }
     next();
   });
   router.use(express.json({ limit: '16mb' }));

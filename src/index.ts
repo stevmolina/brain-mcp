@@ -32,6 +32,7 @@ import { db } from './db/client.js';
 import { sessionsEnabled } from './sessions/db.js';
 import { startSessionIndexer } from './sessions/index-loop.js';
 import { mountRest } from './api/routes.js';
+import { checkSensitiveRate } from './limits/rate.js';
 import { mountWeb } from './web/routes.js';
 import { markActivity, startWarmer } from './warm.js';
 
@@ -123,6 +124,13 @@ export async function createApp(): Promise<express.Express> {
   const mcpJson = express.json({ limit: '16mb' });
 
   app.post(resourceUrl.pathname, bearer, mcpJson, async (req, res) => {
+    const sensitiveTools = new Set(['create_my_token', 'invite_member', 'upload_sessions', 'create_brain', 'change_member_role', 'remove_member']);
+    const toolName = (req.body as { params?: { name?: string } } | undefined)?.params?.name;
+    if (toolName && sensitiveTools.has(toolName)) {
+      const user = (req as { auth?: { extra?: { workosUserId?: string } } }).auth?.extra?.workosUserId ?? req.ip ?? 'unknown';
+      const verdict = checkSensitiveRate(`mcp:${user}:${toolName}`);
+      if (!verdict.ok) { res.set('Retry-After', String(verdict.retryAfterSeconds)); res.status(429).json({ error: 'rate_limited' }); return; }
+    }
     // Stateless: a server and transport per request, so no cross-request state
     // exists that could carry one tenant's scope into another's call.
     const server = buildServer({ version: VERSION });

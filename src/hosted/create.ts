@@ -1,7 +1,8 @@
 import { db } from '../db/client.js';
 import { loadHostedConfig } from '../config.js';
 import { ToolRefusal } from '../tools/shared.js';
-import { createHostedRepo, validateSlug, hostedBrainId } from './store.js';
+import { createHostedRepo, removeHostedRepo, validateSlug, hostedBrainId } from './store.js';
+import { withTransaction } from '../db/client.js';
 import { addOwner } from './members.js';
 import { indexBrainAtCommit } from '../indexer/sync.js';
 import { verifiedEmailOf } from '../auth/identity.js';
@@ -12,10 +13,14 @@ export async function createHostedBrain(ownerUserId: string, nameRaw: string, ti
   if (!config) throw new ToolRefusal('Hosted brains are not enabled on this server.');
   const slug = validateSlug(nameRaw);
   const brainId = hostedBrainId(slug);
-  const { rows: mine } = await db().query<{ n: string }>("select count(*) as n from brains where owner_workos_user_id = $1 and kind = 'hosted'", [ownerUserId]);
-  if (Number(mine[0]!.n) >= config.maxBrainsPerUser) throw new ToolRefusal(`You already have ${config.maxBrainsPerUser} hosted brains, the limit for one account.`);
-  const existing = await db().query('select 1 from brains where id = $1', [brainId]);
-  if (existing.rowCount) throw new ToolRefusal(`A hosted brain named ${slug} already exists. Pick another name.`);
+  // Advisory lock per owner makes the count check and insert race-safe.
+  await withTransaction(async (client) => {
+    await client.query('select pg_advisory_xact_lock(hashtext($1))', [`hosted-create:${ownerUserId}`]);
+    const { rows: mine } = await client.query<{ n: string }>("select count(*) as n from brains where owner_workos_user_id = $1 and kind = 'hosted'", [ownerUserId]);
+    if (Number(mine[0]!.n) >= config.maxBrainsPerUser) throw new ToolRefusal(`You already have ${config.maxBrainsPerUser} hosted brains, the limit for one account.`);
+    const existing = await client.query('select 1 from brains where id = $1', [brainId]);
+    if (existing.rowCount) throw new ToolRefusal(`A hosted brain named ${slug} already exists. Pick another name.`);
+  });
   const title = (titleRaw?.trim() || slug).slice(0, 120);
   const { commit } = await createHostedRepo(slug, title);
   const email = await verifiedEmailOf(ownerUserId).catch(() => null);
@@ -25,12 +30,13 @@ export async function createHostedBrain(ownerUserId: string, nameRaw: string, ti
     [brainId, ownerUserId, 'hosted', slug, slug],
   );
   const brain = rows[0]!;
-  await addOwner(brainId, ownerUserId, email);
   try {
+    await addOwner(brainId, ownerUserId, email);
     const result = await indexBrainAtCommit(brain, commit);
     return { brain, commit, pages: result.pages, claims: result.claims };
   } catch (error) {
-    await db().query('delete from brains where id = $1', [brainId]);
+    await db().query('delete from brains where id = $1', [brainId]).catch(() => undefined);
+    await removeHostedRepo(slug);
     throw error;
   }
 }

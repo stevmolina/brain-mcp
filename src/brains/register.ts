@@ -41,7 +41,7 @@ export function installUrl(): string {
 export function parseRepoSlug(slug: string): { owner: string; repo: string } {
   const parts = slug.trim().split('/');
   const [owner, repo] = parts;
-  if (parts.length !== 2 || !owner || !repo || !NAME.test(owner) || !NAME.test(repo) || owner === '.' || owner === '..' || repo === '.' || repo === '..') {
+  if (parts.length !== 2 || !owner || !repo || !NAME.test(owner) || !NAME.test(repo) || owner === '.' || owner === '..' || repo === '.' || repo === '..' || owner.startsWith('_') || repo.startsWith('_')) {
     throw new ToolRefusal('Give the repo as owner/name, for example acme/notes.');
   }
   return { owner, repo };

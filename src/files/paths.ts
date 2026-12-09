@@ -17,7 +17,7 @@ const BRAIN_ID = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 
 /** The key prefix every object of this brain sits under, with its trailing slash. */
 export function brainPrefix(brainId: string): string {
-  if (!BRAIN_ID.test(brainId) || brainId.split('/').some((s) => s === '.' || s === '..')) {
+  if (!BRAIN_ID.test(brainId) || brainId.split('/').some((s) => s === '.' || s === '..' || s.startsWith('_'))) {
     throw new FileRefused(
       `Files need a brain id of the form owner/repo; "${brainId}" is not one, so it has no file space.`,
     );
@@ -37,6 +37,7 @@ export function validatePath(path: string): string {
   // eslint-disable-next-line no-control-regex
   if (/[\u0000-\u001f\u007f]/.test(path)) throw new FileRefused('Refusing a path with control characters.');
   const segments = path.split('/');
+  if (segments[0]?.startsWith('_')) throw new FileRefused(`Refusing a reserved path starting with "_": ${path}. That prefix is for service data, not brain files.`);
   if (segments.some((s) => s === '')) throw new FileRefused(`Refusing a path with an empty segment: ${path}`);
   if (segments.some((s) => s === '..')) throw new FileRefused(`Refusing a path that climbs with "..": ${path}`);
   if (segments.some((s) => s === '.')) throw new FileRefused(`Refusing a path with a "." segment: ${path}`);
