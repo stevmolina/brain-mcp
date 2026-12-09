@@ -18,14 +18,14 @@ function arg(name: string): string | undefined {
 }
 
 const slug = process.argv[2];
-if (!slug || !slug.includes('/')) {
+const workosUser = arg('workos-user')?.trim();
+if (!slug || !slug.includes('/') || !workosUser || workosUser.startsWith('--')) {
   console.error('usage: pnpm register-brain <owner/repo> --workos-user <id> [--id <brain id>] [--branch <name>]');
   process.exit(1);
 }
 
 const [owner, repo] = slug.split('/') as [string, string];
 const brainId = arg('id') ?? slug;
-const workosUser = arg('workos-user') ?? '';
 
 const installationId = await findInstallationId(owner, repo);
 if (!installationId) {
