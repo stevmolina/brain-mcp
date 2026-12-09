@@ -16,7 +16,8 @@ import { isPokebotsPrincipal } from '../auth/pokebots.js';
 import { isScopedPrincipal } from '../auth/tokens.js';
 import { workosUserId, viaToken, isDelegated } from '../auth/workos.js';
 import { isoDay } from '../dates.js';
-import { registerBrain } from '../brains/register.js';
+import { hostedEnabled } from '../config.js';
+import { installUrl, registerBrain } from '../brains/register.js';
 import { ToolRefusal, handling, textResult } from './shared.js';
 import type { BrainRow } from '../types.js';
 
@@ -40,14 +41,25 @@ export function brainSummary(brain: BrainRow): BrainSummary {
   };
 }
 
+const githubSignIn = 'If you already linked GitHub, try again in a minute. Otherwise, sign out and sign in with GitHub using the same email. Then call register_brain with owner/repo.';
+const createHostedBrain = 'Call create_brain to make a hosted brain. It needs no GitHub account.';
+
 /** The list_brains result for one caller. Exported so tests can call it without a transport. */
 export async function listBrains(workosUserId: string) {
   const brains = (await accessibleBrains(workosUserId)).map(brainSummary);
   if (brains.length === 0) {
-    return textResult(
-      'You have no brains yet. Install the GitHub App on a markdown repo and register it as a brain.',
-      { brains },
-    );
+    const login = await githubLoginForWorkosUser(workosUserId);
+    const steps = login
+      ? [
+          'You have no brains yet.',
+          `Install the GitHub App (${installUrl()}) on a markdown repo you administer. Then call register_brain with owner/repo.`,
+        ]
+      : [
+          "You have no brains yet. We couldn't find a GitHub account for this sign-in, so we couldn't match any GitHub repos.",
+          githubSignIn,
+        ];
+    if (hostedEnabled()) steps.push(createHostedBrain);
+    return textResult(steps.join('\n'), { brains });
   }
   const lines = brains.map(
     (b) => `- ${b.id}${b.repo === b.id ? '' : ` (repo ${b.repo})`}${b.last_indexed_at ? ` (indexed ${b.last_indexed_at})` : ' (not indexed yet)'}`,
@@ -69,7 +81,7 @@ export async function registerBrainForCaller(principal: string, repo: string, au
   }
   const login = await githubLoginForWorkosUser(principal);
   if (!login) {
-    throw new ToolRefusal('Link a GitHub account to your sign-in first, then try again.');
+    throw new ToolRefusal(hostedEnabled() ? `${githubSignIn} ${createHostedBrain}` : githubSignIn);
   }
   const result = await registerBrain({ workosUserId: principal, githubLogin: login }, repo);
   return textResult(
