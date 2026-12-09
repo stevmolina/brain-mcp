@@ -20,7 +20,7 @@ const NAME = /^[A-Za-z0-9._-]+$/;
 export interface RegisterCaller {
   /** The WorkOS user the new brain belongs to. */
   workosUserId: string;
-  /** Their GitHub login, from the GitHub identity linked to that user. */
+  /** Their GitHub login, verified by GitHub sign-in or the App setup flow. */
   githubLogin: string;
 }
 
@@ -51,7 +51,7 @@ export function parseRepoSlug(slug: string): { owner: string; repo: string } {
  * Registers `slug` as a brain owned by the caller, then indexes it once. Every
  * refusal is a ToolRefusal, so the tool layer shows it as a plain message.
  */
-export async function registerBrain(caller: RegisterCaller, slug: string): Promise<RegisterResult> {
+export async function registerBrain(caller: RegisterCaller, slug: string, expectedInstallationId?: number): Promise<RegisterResult> {
   if (slug.trim().toLowerCase().startsWith('hosted/')) throw new ToolRefusal('The hosted/ prefix is reserved for hosted brains. Register a GitHub repo as owner/name instead.');
   const { owner, repo } = parseRepoSlug(slug);
   const config = loadConfig();
@@ -60,6 +60,9 @@ export async function registerBrain(caller: RegisterCaller, slug: string): Promi
   const installationId = await findInstallationId(owner, repo);
   if (!installationId) {
     throw new ToolRefusal(`The mcpbox-brain GitHub App is not installed on ${named}. Install it on that repo, then try again: ${installUrl()}`);
+  }
+  if (expectedInstallationId !== undefined && installationId !== expectedInstallationId) {
+    throw new ToolRefusal(`The GitHub App installation for ${named} changed. Start setup again.`);
   }
   const octokit = await installationOctokit(installationId);
 

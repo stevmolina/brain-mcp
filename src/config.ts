@@ -74,6 +74,12 @@ export function loadConfig(): Config {
   return cached;
 }
 
+export function loadGitHubSetupConfig(env: NodeJS.ProcessEnv = process.env) {
+  const clientId = env.GITHUB_APP_CLIENT_ID;
+  const clientSecret = env.GITHUB_APP_CLIENT_SECRET;
+  return clientId && clientSecret ? { clientId, clientSecret } : null;
+}
+
 /** Cloudflare R2, for the per-brain private files. */
 export interface R2Config {
   accountId: string;

@@ -415,6 +415,19 @@ answer whether or not the repo is a brain. Caps are config: `MAX_BRAINS_PER_USER
 `MAX_BRAIN_REPO_KB` (51200, GitHub's `size`). A failed first index deletes the row.
 Tokens scoped to brains and bots cannot register.
 
+GitHub App installation can also register repos for the signed-in web account,
+including accounts that signed in with Google. Set `GITHUB_APP_CLIENT_ID` and
+`GITHUB_APP_CLIENT_SECRET` to the GitHub App's OAuth credentials. Web sign-in
+requires the existing `WEB_SESSION_SECRET`.
+
+In the GitHub App settings, set **Setup URL** and add **Callback URL**
+`https://brain.mcpbox.dev/github/setup`. Leave **Request user authorization
+(OAuth) during installation** off so GitHub sends the installation ID to the
+Setup URL. The server starts its own user authorization to bind the callback
+to that installation and web session. The GitHub token is used only for that
+request. Registration uses the same admin check, caps and first index as
+`register_brain`.
+
 Uninstall: the `installation` (`deleted`) and `installation_repositories` (`removed`)
 webhooks remove the brains that installation covers (`src/brains/offboard.ts`,
 `test/installation-webhook.test.ts`). R2 files are kept; nothing sweeps them yet.
