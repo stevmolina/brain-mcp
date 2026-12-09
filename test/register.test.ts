@@ -3,6 +3,8 @@
  * it; a repo already registered by someone else is never taken over; and the
  * caps refuse plainly. The App and GitHub are mocked, the repos are invented.
  */
+import { once } from 'node:events';
+import express from 'express';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const request = vi.fn();
@@ -175,5 +177,147 @@ describe('register_brain', () => {
 
   it('refuses a token limited to some brains, and a caller with no GitHub login', async () => {
     await expect(registerBrainForCaller('pat:tok_example', `${OWNER}/x`)).rejects.toThrow(/own account/);
+  });
+});
+
+describe('GitHub App setup', () => {
+  const web = { publicOrigin: 'https://brain.example', sessionSecret: 'example-test-secret-at-least-32-bytes' };
+  const realFetch = globalThis.fetch;
+  const slug = `${OWNER}/setup-notes`;
+
+  async function withSetup(run: (get: (path: string, cookie?: string) => Promise<Response>) => Promise<void>, configured = true) {
+    vi.stubEnv('GITHUB_APP_CLIENT_ID', configured ? 'test-client' : undefined);
+    vi.stubEnv('GITHUB_APP_CLIENT_SECRET', 'test-secret');
+    const { mountGitHubSetup } = await import('../src/web/github-setup.js');
+    const app = express();
+    mountGitHubSetup(app, web);
+    const server = app.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Expected a TCP address');
+    try {
+      await run((path, cookie = '') => realFetch(`http://127.0.0.1:${address.port}${path}`, {
+        redirect: 'manual', headers: { cookie },
+      }));
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+    }
+  }
+
+  async function session(userId: string) {
+    const { SESSION_COOKIE, sessionCookieFor } = await import('../src/web/auth.js');
+    return `${SESSION_COOKIE}=${sessionCookieFor(userId, web)}`;
+  }
+
+  async function callback(
+    get: (path: string, cookie?: string) => Promise<Response>,
+    installationId: number,
+    callbackUser = MALLORY,
+  ) {
+    const start = await get(`/github/setup?installation_id=${installationId}&setup_action=install`, await session(MALLORY));
+    expect(start.status).toBe(302);
+    const authorization = new URL(start.headers.get('location')!);
+    expect(authorization.origin).toBe('https://github.com');
+    expect(authorization.searchParams.get('code_challenge_method')).toBe('S256');
+    const setupCookie = start.headers.get('set-cookie')!.split(';')[0];
+    return get(`/github/setup?code=test-code&state=${authorization.searchParams.get('state')}`,
+      `${await session(callbackUser)}; ${setupCookie}`);
+  }
+
+  function githubUserToken(authorized = true) {
+    const githubFetch = vi.fn(async (input: URL | RequestInfo, init?: RequestInit) => {
+      const url = new URL(String(input));
+      if (url.hostname === 'github.com' && url.pathname === '/login/oauth/access_token') {
+        expect(init?.body).toBeInstanceOf(URLSearchParams);
+        expect((init!.body as URLSearchParams).get('code_verifier')).toBeTruthy();
+        return Response.json({ access_token: 'example-user-token' });
+      }
+      expect(url.hostname).toBe('api.github.com');
+      expect(new Headers(init?.headers).get('authorization')).toBe('token example-user-token');
+      if (url.pathname === '/user') return Response.json({ login: 'verified-login' });
+      expect(url.pathname).toBe(`/user/installations/${authorized ? 555 : 999}/repositories`);
+      const result = authorized
+        ? Response.json({ total_count: 1, repositories: [{ full_name: slug }] })
+        : Response.json({ message: 'Not Found' }, { status: 404 });
+      Object.defineProperty(result, 'url', { value: url.href });
+      return result;
+    });
+    vi.stubGlobal('fetch', githubFetch);
+    return githubFetch;
+  }
+
+  it('reports missing configuration before asking the user to sign in', async () => {
+    await withSetup(async get => {
+      const response = await get('/github/setup?installation_id=555');
+      expect(response.status).toBe(503);
+      expect(await response.text()).toContain('not configured');
+    }, false);
+  });
+
+  it('preserves the installation query through web sign-in', async () => {
+    await withSetup(async get => {
+      const path = '/github/setup?installation_id=555&setup_action=install';
+      const response = await get(path);
+      expect(response.status).toBe(302);
+      expect(response.headers.get('location')).toBe(`/login?next=${encodeURIComponent(path)}`);
+    });
+  });
+
+  it('refuses a setup callback from a different web account', async () => {
+    await withSetup(async get => {
+      const githubFetch = githubUserToken();
+      const response = await callback(get, 555, ALICE);
+      expect(response.status).toBe(403);
+      expect(githubFetch).not.toHaveBeenCalled();
+    });
+  });
+
+  it('refuses a forged installation id outside the GitHub user token’s access', async () => {
+    await withSetup(async get => {
+      githubUserToken(false);
+      const response = await callback(get, 999);
+      expect(response.status).toBe(403);
+      expect(await response.text()).toContain('installation is unavailable');
+      expect(findInstallationId).not.toHaveBeenCalled();
+    });
+  });
+
+  it('skips a repo when the verified GitHub login lacks admin', async () => {
+    await withSetup(async get => {
+      githubUserToken();
+      github({ permission: 'write', size: 120 });
+      const response = await callback(get, 555);
+      expect(await response.text()).toContain('You need admin access');
+      expect(await brainOwner(slug)).toBeUndefined();
+      expect(indexBrainAtCommit).not.toHaveBeenCalled();
+    });
+  });
+
+  it('skips a repo already registered to a different account', async () => {
+    await withSetup(async get => {
+      githubUserToken();
+      github({ permission: 'admin', size: 120 });
+      await seed(slug, ALICE);
+      const response = await callback(get, 555);
+      expect(await response.text()).toContain('may already be registered');
+      expect(await brainOwner(slug)).toBe(ALICE);
+      expect(indexBrainAtCommit).not.toHaveBeenCalled();
+    });
+  });
+
+  it('registers and indexes an admin repo for the signed-in web account', async () => {
+    await withSetup(async get => {
+      githubUserToken();
+      github({ permission: 'admin', size: 120 });
+      const response = await callback(get, 555);
+      expect(response.status).toBe(200);
+      expect(await response.text()).toContain('registered as a brain');
+      expect(await brainOwner(slug)).toBe(MALLORY);
+      expect(request).toHaveBeenCalledWith('GET /repos/{owner}/{repo}/collaborators/{username}/permission',
+        expect.objectContaining({ username: 'verified-login' }));
+      expect(indexBrainAtCommit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: slug }), 'c0ffee1');
+    });
   });
 });

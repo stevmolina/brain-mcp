@@ -23,7 +23,7 @@ import {
   requireBearerAuth,
 } from '@modelcontextprotocol/express';
 import { NodeStreamableHTTPServerTransport } from '@modelcontextprotocol/node';
-import { loadConfig, loadWebConfig, hostedEnabled } from './config.js';
+import { loadConfig, loadGitHubSetupConfig, loadWebConfig, hostedEnabled } from './config.js';
 import { authorizationServerMetadata, createTokenVerifier } from './auth/workos.js';
 import { Forbidden } from './auth/access.js';
 import { handleGithubWebhook } from './github/webhook.js';
@@ -34,6 +34,8 @@ import { startSessionIndexer } from './sessions/index-loop.js';
 import { mountRest } from './api/routes.js';
 import { checkRate, checkSensitiveRate, sensitiveMcpTools } from './limits/rate.js';
 import { mountWeb } from './web/routes.js';
+import { mountAuthRoutes } from './web/auth.js';
+import { mountGitHubSetup } from './web/github-setup.js';
 import { markActivity, startWarmer } from './warm.js';
 
 const VERSION = '0.1.0';
@@ -154,11 +156,14 @@ export async function createApp(): Promise<express.Express> {
 
   mountRest(app, tokenVerifier);
 
-  // The web pages: your chats, and chats shared with you. Same AuthKit login,
-  // as a browser client. Only when the sessions database and a cookie secret
-  // are both configured; otherwise the server is exactly as before.
+  // GitHub setup can use web sign-in without the chats or hosted brains pages.
   const web = loadWebConfig();
-  if (web && (sessionsEnabled() || hostedEnabled())) mountWeb(app, web, createTokenVerifier(), landingRoot());
+  if (web && (sessionsEnabled() || hostedEnabled())) {
+    mountWeb(app, web, createTokenVerifier(), landingRoot());
+  } else if (web && loadGitHubSetupConfig()) {
+    mountAuthRoutes(app, web, createTokenVerifier());
+  }
+  mountGitHubSetup(app, web);
 
   // After every API and discovery route, so a file in site/ cannot shadow
   // /mcp, /healthz, /readyz, /webhooks/github, or the OAuth documents.
