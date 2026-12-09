@@ -19,6 +19,8 @@ import { loadConfig, type WebConfig } from '../config.js';
 
 export const SESSION_COOKIE = 'bm_session';
 const OAUTH_COOKIE = 'bm_oauth';
+const SIGNED_OUT_COOKIE = 'bm_signed_out';
+const SIGNED_OUT_SECONDS = 600;
 const SESSION_DAYS = 7;
 
 export function sign(payload: object, secret: string): string {
@@ -126,6 +128,11 @@ export function mountAuthRoutes(app: express.Express, web: WebConfig, verifier: 
         code_challenge_method: 'S256',
         resource: mcpResourceUrl,
       }).toString();
+      const signedOut = unsign<{ signedOut: true; exp: number }>(readCookie(req, SIGNED_OUT_COOKIE), web.sessionSecret);
+      if (signedOut?.signedOut === true) {
+        url.searchParams.set('prompt', 'login');
+        setCookie(res, web, SIGNED_OUT_COOKIE, '', 0, '/login');
+      }
       res.redirect(302, url.toString());
     } catch (error) {
       next(error);
@@ -176,6 +183,14 @@ export function mountAuthRoutes(app: express.Express, web: WebConfig, verifier: 
       return;
     }
     setCookie(res, web, SESSION_COOKIE, '', 0);
+    setCookie(
+      res,
+      web,
+      SIGNED_OUT_COOKIE,
+      sign({ signedOut: true, exp: Date.now() + SIGNED_OUT_SECONDS * 1000 }, web.sessionSecret),
+      SIGNED_OUT_SECONDS,
+      '/login',
+    );
     res.redirect(303, '/');
   });
 }
