@@ -1,4 +1,5 @@
-# Dokploy lane 1: a git rebuild recreates this correctly, so nothing is state here.
+# Dokploy lane 1: a git rebuild recreates this correctly. The one piece of state is the
+# hosted brains folder, /data/hosted, which must be a mounted volume (see AGENTS.md).
 # No wrangler, no .env on the box. Doppler supplies the environment at deploy time.
 FROM node:24-slim AS build
 WORKDIR /app
@@ -29,6 +30,9 @@ COPY --from=build /app/models ./models
 COPY package.json ./
 COPY db ./db
 COPY site ./site
+# Hosted brains live here. Mount a persistent volume at /data/hosted: a named volume
+# copies this folder's owner on first use, so the unprivileged user can write to it.
+RUN mkdir -p /data/hosted && chown node:node /data/hosted
 USER node
 EXPOSE 8080
 ENV PORT=8080 BIND_HOST=0.0.0.0 MODEL_DIR=/app/models MODEL_OFFLINE=1
