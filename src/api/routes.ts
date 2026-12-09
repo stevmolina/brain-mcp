@@ -9,6 +9,7 @@ import { registerOperations } from '../tools/index.js';
 import { OperationRegistry, type Operation } from '../tools/registry.js';
 import { ToolRefusal } from '../tools/shared.js';
 import { brainOverview, readPage } from './brain.js';
+import { checkRate } from '../limits/rate.js';
 
 /** Brain ids contain a slash, so they are query/body fields rather than URL segments. */
 export const endpoints = [
@@ -127,6 +128,12 @@ export function mountRest(app: express.Express, verifier: OAuthTokenVerifier) {
       if (header) res.set('WWW-Authenticate', header);
       failure(res, challenge.status, challenge.status === 401 ? 'unauthorized' : 'auth_failed', 'A valid WorkOS access token is required.');
     }
+  });
+  router.use((req, res, next) => {
+    const key = (req as { auth?: { extra?: { workosUserId?: string } } }).auth?.extra?.workosUserId ?? req.ip ?? 'unknown';
+    const verdict = checkRate(`rest:${key}`);
+    if (!verdict.ok) { res.set('Retry-After', String(verdict.retryAfterSeconds)); failure(res, 429, 'rate_limited', 'Too many requests. Try again in a minute.'); return; }
+    next();
   });
   router.use(express.json({ limit: '16mb' }));
   for (const [method, path, name] of endpoints) {

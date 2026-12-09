@@ -47,6 +47,10 @@ export async function landEdit(
     const sourcesPrefix = `${profile.sourcesDir.replace(/\/$/, '')}/`;
     if (plan.page === profile.sourcesDir || plan.page.startsWith(sourcesPrefix)) throw new WriteRefused(`Refusing to write to ${plan.page}: ${profile.sourcesDir}/ holds received evidence and is never written.`);
     const slug = brain.hosted_slug ?? slugOfBrainId(brain.id);
+    const { hostedStorageBytes } = await import('../hosted/store.js');
+    const { loadHostedConfig } = await import('../config.js');
+    const hostedConfig = loadHostedConfig();
+    if (hostedConfig && (await hostedStorageBytes(slug)) > hostedConfig.maxStorageMbPerBrain * 1024 * 1024) throw new WriteRefused(`This brain is over its ${hostedConfig.maxStorageMbPerBrain} MB storage limit. Nothing was written.`);
     const { sha } = await commitHostedEdit(slug, plan.page, plan.apply, plan.commitMessage);
     await indexBrainAtCommit(brain, sha).catch((e: unknown) => console.error(JSON.stringify({ level: 'warn', at: 'hosted.reindex', brain: brain.id, message: String(e) })));
     return { mode: 'commit', commit: { sha, url: '', branch: brain.default_branch, page: plan.page } };
