@@ -30,3 +30,19 @@ export function checkSensitiveRate(key: string, now = Date.now()): { ok: boolean
   return { ok: true, retryAfterSeconds: 0 };
 }
 export function clearSensitiveRateLimits(): void { sensitive.clear(); }
+const SENSITIVE_REST_PREFIXES = ['/tokens', '/sessions/upload', '/brains/hosted', '/brains/hosted/invite'];
+export function isSensitiveRestPath(method: string, rawPath: string): boolean {
+  if (method.toUpperCase() === 'GET') return false;
+  const path = rawPath.toLowerCase();
+  return SENSITIVE_REST_PREFIXES.some((p) => path.startsWith(p));
+}
+export const SENSITIVE_MCP_TOOLS = new Set(['create_my_token', 'invite_member', 'upload_sessions', 'create_brain', 'change_member_role', 'remove_member']);
+export function sensitiveMcpTools(body: unknown): string[] {
+  const items = Array.isArray(body) ? body : [body];
+  const names: string[] = [];
+  for (const item of items) {
+    const name = (item as { params?: { name?: unknown } } | undefined)?.params?.name;
+    if (typeof name === 'string' && SENSITIVE_MCP_TOOLS.has(name)) names.push(name);
+  }
+  return names;
+}

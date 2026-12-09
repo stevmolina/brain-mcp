@@ -29,6 +29,7 @@ import {
 } from '../sessions/store.js';
 import { shareLink } from '../tools/sessions.js';
 import { mountAuthRoutes, webUser } from './auth.js';
+import { checkRate } from '../limits/rate.js';
 
 type Handler = (req: express.Request, res: express.Response, userId: string) => Promise<void>;
 
@@ -67,6 +68,15 @@ export function mountWeb(app: express.Express, web: WebConfig, verifier: OAuthTo
   });
 
   const api = express.Router();
+  api.use((req, res, next) => {
+    const p = req.path.toLowerCase();
+    if (p === '/brains' || p.startsWith('/brains/invite') || p.startsWith('/brains/members')) {
+      const uid = webUser(req, web) ?? req.ip ?? 'unknown';
+      const verdict = checkRate(`web:${uid}:${p}`);
+      if (!verdict.ok) { res.set('Retry-After', String(verdict.retryAfterSeconds)); res.status(429).json({ error: 'rate_limited' }); return; }
+    }
+    next();
+  });
   api.use(express.json({ limit: '64kb' }));
   api.use((req, res, next) => {
     res.set('Cache-Control', 'no-store');

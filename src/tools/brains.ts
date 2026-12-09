@@ -14,7 +14,7 @@ import type { ToolRegistrar } from './registry.js';
 import { accessibleBrains, githubLoginForWorkosUser } from '../auth/access.js';
 import { isPokebotsPrincipal } from '../auth/pokebots.js';
 import { isScopedPrincipal } from '../auth/tokens.js';
-import { workosUserId, viaToken } from '../auth/workos.js';
+import { workosUserId, viaToken, isDelegated } from '../auth/workos.js';
 import { isoDay } from '../dates.js';
 import { registerBrain } from '../brains/register.js';
 import { ToolRefusal, handling, textResult } from './shared.js';
@@ -64,7 +64,7 @@ export async function listBrains(workosUserId: string) {
  * cannot make a new one. Exported so tests can call it without a transport.
  */
 export async function registerBrainForCaller(principal: string, repo: string, auth?: unknown) {
-  if (viaToken(auth as never) || isScopedPrincipal(principal) || isPokebotsPrincipal(principal)) {
+  if (isDelegated(auth as never) || viaToken(auth as never) || isScopedPrincipal(principal) || isPokebotsPrincipal(principal)) {
     throw new ToolRefusal('Only a person signed in with their own account can register a brain. Sign in to register it.');
   }
   const login = await githubLoginForWorkosUser(principal);

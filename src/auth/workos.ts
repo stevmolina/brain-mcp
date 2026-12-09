@@ -45,10 +45,15 @@ export interface BrainAuthInfo extends AuthInfo {
     sessionId?: string;
     organizationId?: string;
     viaToken?: boolean;
+    delegated?: boolean;
   };
 }
 export function viaToken(auth: AuthInfo | undefined): boolean {
   return (auth?.extra as { viaToken?: boolean } | undefined)?.viaToken === true;
+}
+export function isDelegated(auth: AuthInfo | undefined): boolean {
+  const extra = auth?.extra as { viaToken?: boolean; delegated?: boolean } | undefined;
+  return extra?.delegated === true || extra?.viaToken === true;
 }
 export function isTokenAuthenticated(auth: AuthInfo | undefined): boolean { return viaToken(auth); }
 
@@ -85,7 +90,7 @@ export function createTokenVerifier({ allowPokebots = false, allowAccessTokens =
       }
 
       if (claimsPokebotsIssuer(token)) {
-        const { principal, expiresAt } = await verifyPokebots(token);
+        const { principal, expiresAt, delegated } = await verifyPokebots(token);
         if (!isPokebotsPrincipal(principal) && (await workosProfile(principal, { fresh: true }))?.id !== principal) {
           throw new OAuthError('invalid_token', 'Linked WorkOS account is unavailable');
         }
@@ -95,7 +100,7 @@ export function createTokenVerifier({ allowPokebots = false, allowAccessTokens =
           scopes: [pokebotsScope],
           expiresAt,
           resource: new URL(config.mcpResourceUrl),
-          extra: { workosUserId: principal },
+          extra: delegated ? { workosUserId: principal, viaToken: true, delegated: true } : { workosUserId: principal },
         };
       }
 

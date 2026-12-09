@@ -6,7 +6,7 @@
  */
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdir, writeFile, readFile, readdir } from 'node:fs/promises';
+import { mkdir, writeFile, readFile, readdir, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -52,9 +52,25 @@ export async function backupHostedToDir(dir: string): Promise<BackupManifest> {
 export async function restoreHostedFromDir(dir: string, opts: { forceEmptyTarget?: boolean } = {}): Promise<{ brains: number; members: number; tokens: number; skipped: string[] }> {
   const config = loadHostedConfig();
   if (!config) throw new ToolRefusal('Hosted brains are not enabled on this server.');
-  void opts.forceEmptyTarget;
+  const force = opts.forceEmptyTarget === true;
   const existing = await db().query<{ n: string }>("select count(*) as n from brains where kind = 'hosted'");
-  if (Number(existing.rows[0]!.n) > 0) throw new ToolRefusal('Refusing to restore over existing hosted brains. Restore into an empty database, or delete the hosted brains first and pass --force-empty-target.');
+  if (Number(existing.rows[0]!.n) > 0 && !force) throw new ToolRefusal('Refusing to restore over existing hosted brains. Restore into an empty database, or delete the hosted brains first and pass --force-empty-target.');
+  // Tokens: a revoked token is a deleted row, so inserting backup rows into a
+  // live table revives it. Refuse unless forced; forced means replace.
+  let sessionsDbFn: (( ) => import('pg').Pool) | null = null;
+  let sessionsOn = false;
+  try {
+    const mod = await import('../sessions/db.js');
+    sessionsOn = mod.sessionsEnabled();
+    if (sessionsOn) sessionsDbFn = mod.sessionsDb;
+  } catch { sessionsOn = false; }
+  if (sessionsOn && sessionsDbFn) {
+    try {
+      const { rows: tc } = await sessionsDbFn().query<{ n: string }>('select count(*) as n from brain_mcp.access_tokens');
+      if (Number(tc[0]!.n) > 0 && !force) throw new ToolRefusal('Refusing to restore access tokens into a non-empty tokens table: a token revoked after the backup would come back. Empty the tokens table or pass --force-empty-target to replace it.');
+      if (Number(tc[0]!.n) > 0 && force) await sessionsDbFn().query('delete from brain_mcp.access_tokens');
+    } catch (e) { if (e instanceof ToolRefusal) throw e; /* no tokens table yet: nothing to protect */ }
+  }
   const raw = JSON.parse(await readFile(path.join(dir, 'membership.json'), 'utf8')) as { manifest: BackupManifest; brains: Array<Record<string, unknown>> };
   await mkdir(config.dir, { recursive: true });
   const gitEnv = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' };
@@ -70,7 +86,8 @@ export async function restoreHostedFromDir(dir: string, opts: { forceEmptyTarget
     const entry = raw.manifest.brains.find((b) => b.id === brain.id);
     if (entry) {
       const bare = path.join(config.dir, `${entry.slug}.git`);
-      if (!existsSync(bare)) await run('git', ['clone', '--bare', '--quiet', path.join(bundlesDir(dir), entry.bundle), bare], { env: gitEnv });
+      if (existsSync(bare)) throw new ToolRefusal(`Refusing to restore ${brain.id}: a repo already exists at ${bare}. Move it away first so restore does not silently keep the wrong repo.`);
+      await run('git', ['clone', '--bare', '--quiet', path.join(bundlesDir(dir), entry.bundle), bare], { env: gitEnv });
     }
   }
   for (const member of raw.manifest.members as Array<Record<string, unknown>>) {
@@ -114,8 +131,13 @@ export async function downloadBackupFromR2(dir: string, date: string): Promise<v
   const { S3Client, GetObjectCommand, ListObjectsV2Command } = await import('@aws-sdk/client-s3');
   const client = new S3Client({ region: 'auto', endpoint: r2.endpoint ?? `https://${r2.accountId}.r2.cloudflarestorage.com`, credentials: { accessKeyId: r2.accessKeyId, secretAccessKey: r2.secretAccessKey }, forcePathStyle: true, requestChecksumCalculation: 'WHEN_REQUIRED', responseChecksumValidation: 'WHEN_REQUIRED' });
   const prefix = `${BACKUP_PREFIX}${date}/`;
-  const listed = await client.send(new ListObjectsV2Command({ Bucket: bucket, Prefix: prefix }));
-  const keys = (listed.Contents ?? []).map((o) => o.Key).filter((k): k is string => Boolean(k));
+  const keys: string[] = [];
+  let continuation: string | undefined;
+  do {
+    const listed = await client.send(new ListObjectsV2Command({ Bucket: bucket, Prefix: prefix, ContinuationToken: continuation }));
+    keys.push(...(listed.Contents ?? []).map((o) => o.Key).filter((k): k is string => Boolean(k)));
+    continuation = listed.IsTruncated ? listed.NextContinuationToken : undefined;
+  } while (continuation);
   if (!keys.length) throw new ToolRefusal(`No backup found in bucket ${bucket} under ${prefix}.`);
   await mkdir(dir, { recursive: true });
   for (const key of keys) {
@@ -129,8 +151,12 @@ export async function downloadBackupFromR2(dir: string, date: string): Promise<v
 
 export async function restoreHostedFromR2(date: string, opts: { forceEmptyTarget?: boolean } = {}): Promise<{ brains: number; members: number; tokens: number; skipped: string[] }> {
   const tmp = path.join(os.tmpdir(), `brain-restore-${date}`);
-  await downloadBackupFromR2(tmp, date);
-  return restoreHostedFromDir(tmp, opts);
+  try {
+    await downloadBackupFromR2(tmp, date);
+    return await restoreHostedFromDir(tmp, opts);
+  } finally {
+    await rm(tmp, { recursive: true, force: true }).catch(() => undefined);
+  }
 }
 
 export async function listBackupBundles(dir: string): Promise<string[]> {

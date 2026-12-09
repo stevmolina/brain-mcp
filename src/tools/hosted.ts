@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { ToolRegistrar } from './registry.js';
 import { requireBrain, requireBrainOwner } from '../auth/access.js';
-import { workosUserId, viaToken } from '../auth/workos.js';
+import { workosUserId, viaToken, isDelegated } from '../auth/workos.js';
 import { isPokebotsPrincipal } from '../auth/pokebots.js';
 import { isScopedPrincipal } from '../auth/tokens.js';
 import { hostedEnabled } from '../config.js';
@@ -10,7 +10,7 @@ import { inviteMember, listInvites, listMembers, removeMember, revokeInvite, set
 import { brainArg, handling, textResult, ToolRefusal } from './shared.js';
 
 function guardPerson(principal: string, auth?: unknown): void {
-  if (viaToken(auth as never) || isScopedPrincipal(principal) || isPokebotsPrincipal(principal)) throw new ToolRefusal('Only a person signed in with their own account can do this. Sign in first.');
+  if (isDelegated(auth as never) || viaToken(auth as never) || isScopedPrincipal(principal) || isPokebotsPrincipal(principal)) throw new ToolRefusal('Only a person signed in with their own account can do this. Sign in first.');
   if (!hostedEnabled()) throw new ToolRefusal('Hosted brains are not enabled on this server.');
 }
 export async function createBrainForCallerAuth(principal: string, auth: unknown, name: string, title?: string) {

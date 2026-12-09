@@ -58,7 +58,9 @@ describe('finding 1: backups can never be a brain id', () => {
     expect(BACKUP_PREFIX).toBe('_backups/');
     expect(() => brainPrefix('_backups/2026-01-01')).toThrow(FileRefused);
     expect(() => brainPrefix('_foo/bar')).toThrow(FileRefused);
-    expect(() => validatePath('_backups/x.json')).toThrow(FileRefused);
+    // Round 2: a file path may start with _; the backup prefix stays safe
+    // because a brain id owner may not, so no key can start with _backups/.
+    expect(validatePath('_templates/x.md')).toBe('_templates/x.md');
     expect(() => parseRepoSlug('_backups/2026-01-01')).toThrow(ToolRefusal);
     expect(backupBucket({ R2_BUCKET: 'main', R2_BACKUP_BUCKET: 'backups' } as never)).toBe('backups');
     expect(backupBucket({ R2_BUCKET: 'main' } as never)).toBe('main');
@@ -75,7 +77,8 @@ describe('finding 2: writable page checks', () => {
   });
   it('strips CR and LF from heading and claim values', () => {
     const out = appendClaim('# T\n\n## Claims\n', 'Claims\n## Injected', 'Fact.\n- Injected claim.', { authority: 'live\nx' });
-    expect(out).not.toContain('## Injected');
+    // Round 2: # stays in a heading, but a newline cannot start a new heading.
+    expect(out.split('\n').some((l) => l === '## Injected')).toBe(false);
     expect(out).not.toMatch(/\n- Injected claim/);
     expect(renderClaim('One.\nTwo.', {})).not.toContain('\nTwo');
   });

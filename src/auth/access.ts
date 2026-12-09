@@ -229,9 +229,11 @@ export async function accessibleBrains(principal: string): Promise<BrainRow[]> {
   const { rows } = await db().query<BrainRow>('select * from brains order by id');
   // One membership query for every hosted brain, plus one invite sweep.
   let memberRoles = new Map<string, Role>();
-  if (hostedEnabled() && !isScopedPrincipal(principal) && !isPokebotsPrincipal(principal)) {
-    const email = await verifiedEmailOf(workosUserId).catch(() => null);
-    if (email) await acceptInvitesFor(workosUserId, email);
+  if (hostedEnabled() && !isPokebotsPrincipal(principal)) {
+    if (!isScopedPrincipal(principal)) {
+      const email = await verifiedEmailOf(workosUserId).catch(() => null);
+      if (email) await acceptInvitesFor(workosUserId, email);
+    }
     const { rows: ms } = await db().query<{ brain_id: string; role: Role }>('select brain_id, role from brain_members where user_id = $1', [workosUserId]);
     memberRoles = new Map(ms.map((m) => [m.brain_id, m.role]));
   }
@@ -296,6 +298,7 @@ export async function requireBrainWriter(principal: string, requested?: string):
   const caller = await resolveCaller(principal);
   if (!caller) throw new Forbidden(`No brain "${brain.id}" is available to you.`);
   if (isHosted(brain)) {
+    if (isScopedPrincipal(principal)) throw new Forbidden(`You can read ${brain.id} but not write to it: a scoped token cannot write. Use your own sign-in.`);
     if (await canWriteHosted(brain, caller.userId)) return brain;
     throw new Forbidden(`You can read ${brain.id} but not write to it: a viewer cannot write. Ask an owner to make you an editor.`);
   }
@@ -338,7 +341,10 @@ export async function directWriteAllowed(
   workosUserId: string,
   githubLogin: string | null,
 ): Promise<boolean> {
-  if (isHosted(brain)) return canWriteHosted(brain, workosUserId);
+  if (isHosted(brain)) {
+    if (isScopedPrincipal(workosUserId)) return false;
+    return canWriteHosted(brain, workosUserId);
+  }
   if (!resolveProfile(brain.profile).directWrites) return false;
   // A scoped token is a bot acting for its owner on a few brains. Its writes
   // are proposals a person reviews, never commits to main.

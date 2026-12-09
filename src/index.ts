@@ -32,7 +32,7 @@ import { db } from './db/client.js';
 import { sessionsEnabled } from './sessions/db.js';
 import { startSessionIndexer } from './sessions/index-loop.js';
 import { mountRest } from './api/routes.js';
-import { checkSensitiveRate } from './limits/rate.js';
+import { checkRate, checkSensitiveRate, sensitiveMcpTools } from './limits/rate.js';
 import { mountWeb } from './web/routes.js';
 import { markActivity, startWarmer } from './warm.js';
 
@@ -124,10 +124,10 @@ export async function createApp(): Promise<express.Express> {
   const mcpJson = express.json({ limit: '16mb' });
 
   app.post(resourceUrl.pathname, bearer, mcpJson, async (req, res) => {
-    const sensitiveTools = new Set(['create_my_token', 'invite_member', 'upload_sessions', 'create_brain', 'change_member_role', 'remove_member']);
-    const toolName = (req.body as { params?: { name?: string } } | undefined)?.params?.name;
-    if (toolName && sensitiveTools.has(toolName)) {
-      const user = (req as { auth?: { extra?: { workosUserId?: string } } }).auth?.extra?.workosUserId ?? req.ip ?? 'unknown';
+    const user = (req as { auth?: { extra?: { workosUserId?: string } } }).auth?.extra?.workosUserId ?? req.ip ?? 'unknown';
+    const general = checkRate(`mcp:${user}`);
+    if (!general.ok) { res.set('Retry-After', String(general.retryAfterSeconds)); res.status(429).json({ error: 'rate_limited' }); return; }
+    for (const toolName of sensitiveMcpTools(req.body)) {
       const verdict = checkSensitiveRate(`mcp:${user}:${toolName}`);
       if (!verdict.ok) { res.set('Retry-After', String(verdict.retryAfterSeconds)); res.status(429).json({ error: 'rate_limited' }); return; }
     }
