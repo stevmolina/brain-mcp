@@ -191,16 +191,38 @@ describe('D E F H I with a real hosted brain', () => {
     expect(restored.brains).toBeGreaterThanOrEqual(1);
   });
 
-  it('F: restore refuses tokens into a non-empty table unless forced', async () => {
+  it('F: restore never writes into a live tokens table, even when forced', async () => {
     const dir2 = path.join(tmp, 'r2-backup2');
     fs.mkdirSync(path.join(dir2, 'bundles'), { recursive: true });
     fs.writeFileSync(path.join(dir2, 'membership.json'), JSON.stringify({ manifest: { created_at: new Date().toISOString(), brains: [], members: [], invites: [], access_tokens: [{ id: 'tok_r2backup', token_hash: 'abc', workos_user_id: 'user_r2owner', name: 'r2-backup-tok', brains: null, created_at: new Date().toISOString() }] }, brains: [] }));
-    await createAccessToken({ workosUserId: 'user_r2owner', name: 'r2-live' });
-    // Isolate the token guard from the brains guard.
+    const live = await createAccessToken({ workosUserId: 'user_r2owner', name: 'r2-live' });
     await db().query('delete from brains where id = $1', [BRAIN]);
-    await expect(restoreHostedFromDir(dir2)).rejects.toThrow(/non-empty tokens table/);
-    const { rows } = await sessionsDb().query("select count(*) as n from brain_mcp.access_tokens where id='tok_r2backup'");
-    expect(Number(rows[0].n)).toBe(0);
+    for (const opts of [{}, { forceEmptyTarget: true }]) {
+      const result = await restoreHostedFromDir(dir2, opts);
+      expect(result.tokens).toBe(0);
+    }
+    const { rows } = await sessionsDb().query("select id from brain_mcp.access_tokens where id in ('tok_r2backup', $1)", [live.id]);
+    expect(rows.map((r: { id: string }) => r.id)).toEqual([live.id]);
+  });
+
+  it('final: a GitHub brain still accepts a leading slash; a hosted brain refuses it', async () => {
+    const { assertWritablePage } = await import('../src/github/write.js');
+    const github = { id: 'acme/notes', kind: 'github', profile: {} } as never;
+    const hosted = { id: 'hosted/notes', kind: 'hosted', profile: {} } as never;
+    expect(assertWritablePage(github, '/wiki/a.md')).toBe('wiki/a.md');
+    expect(() => assertWritablePage(hosted, '/wiki/a.md')).toThrow();
+  });
+
+  it('final: repeating one chat id in a batch cannot get past the quota', async () => {
+    const prev = process.env.CHAT_STORAGE_MAX_BYTES_PER_OWNER;
+    process.env.CHAT_STORAGE_MAX_BYTES_PER_OWNER = '3000';
+    try {
+      const big = { source: 'r2dup', id: 'same', turns: [{ role: 'user', text: 'x'.repeat(900) }] };
+      await expect(uploadSessions('user_r2dupowner', [big, big, big, big, big])).resolves.toMatchObject({ uploaded: 1 });
+    } finally {
+      if (prev === undefined) delete process.env.CHAT_STORAGE_MAX_BYTES_PER_OWNER; else process.env.CHAT_STORAGE_MAX_BYTES_PER_OWNER = prev;
+      await sessionsDb().query("delete from sessions where owner = 'user_r2dupowner'");
+    }
   });
 
   it('E: concurrent creates at the limit leave exactly one brain', async () => {
