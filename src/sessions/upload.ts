@@ -9,6 +9,7 @@ import { ToolRefusal } from '../tools/shared.js';
 export const MAX_UPLOAD_SESSIONS = 50;
 export const MAX_SESSION_BYTES = 256 * 1024;
 export const MAX_TURNS = 500;
+export function maxChatStorageBytesPerOwner(): number { const n = Number(process.env.CHAT_STORAGE_MAX_BYTES_PER_OWNER || String(100 * 1024 * 1024)); return Number.isFinite(n) && n > 0 ? n : 100 * 1024 * 1024; }
 
 export interface UploadItem {
   source: string; id: string; provider?: string; machine?: string; title?: string;
@@ -26,10 +27,15 @@ export async function uploadSessions(owner: string, items: UploadItem[]): Promis
   for (const item of items) {
     if (!item.source || !item.id || !Array.isArray(item.turns)) throw new ToolRefusal('Each chat needs source, id and turns.');
     if (item.source.length > 64 || item.id.length > 256 || /[\u0000-\u001f]/.test(item.source + item.id)) throw new ToolRefusal('Chat source or id is invalid.');
+    if ((item.title?.length ?? 0) > 500 || (item.cwd?.length ?? 0) > 1000 || (item.provider?.length ?? 0) > 64 || (item.machine?.length ?? 0) > 128 || (item.brain?.length ?? 0) > 200) throw new ToolRefusal(`Chat ${item.id} has a field that is too long.`);
     if (item.turns.length > MAX_TURNS) throw new ToolRefusal(`Chat ${item.id} has over ${MAX_TURNS} turns.`);
     for (const turn of item.turns) {
       if (!turn || typeof turn.role !== 'string' || typeof turn.text !== 'string') throw new ToolRefusal('Each turn needs a role and text.');
+      if (turn.role.length > 32) throw new ToolRefusal(`Chat ${item.id} has a turn role that is too long.`);
     }
+    const quota = maxChatStorageBytesPerOwner();
+    const existingBytes = Number((await sessionsDb().query<{ bytes: string }>("select coalesce(sum(octet_length(body)),0) as bytes from sessions where owner = $1", [owner])).rows[0]?.bytes ?? 0);
+    if (existingBytes + Buffer.byteLength(item.turns.map((t) => t.text).join('\n'), 'utf8') > quota) throw new ToolRefusal(`You are over your chat storage quota of ${quota} bytes. Nothing was uploaded.`);
     const body = item.turns.map((t) => t.text).join('\n');
     if (Buffer.byteLength(body, 'utf8') > MAX_SESSION_BYTES) throw new ToolRefusal(`Chat ${item.id} is over the ${MAX_SESSION_BYTES} byte limit.`);
     const existing = await sessionsDb().query<{ owner: string | null }>('select owner from sessions where source = $1 and id = $2', [item.source, item.id]);

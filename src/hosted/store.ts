@@ -46,7 +46,7 @@ async function git(args: string[], cwd?: string): Promise<string> {
   const { stdout } = await run('git', args, {
     cwd,
     maxBuffer: 32 * 1024 * 1024,
-    env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', HOME: os.tmpdir() },
+    env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' },
   });
   return stdout;
 }
@@ -58,6 +58,7 @@ export async function createHostedRepo(slugRaw: string, title: string): Promise<
   const bare = barePath(slug);
   if (existsSync(bare)) throw new ToolRefusal(`A hosted brain named ${slug} already exists.`);
   await mkdir(path.dirname(bare), { recursive: true });
+  try {
   await git([...IDENTITY, 'init', '--bare', bare]);
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'brain-hosted-'));
   try {
@@ -73,6 +74,10 @@ export async function createHostedRepo(slugRaw: string, title: string): Promise<
     return { commit };
   } finally {
     await rm(tmp, { recursive: true, force: true });
+  }
+  } catch (error) {
+    await rm(bare, { recursive: true, force: true }).catch(() => undefined);
+    throw error;
   }
 }
 
@@ -90,7 +95,7 @@ export async function readHostedFiles(slug: string, commit: string): Promise<Map
     const meta = entry.slice(0, tab).split(' ');
     const filePath = entry.slice(tab + 1);
     if (meta[1] !== 'blob' || !filePath || filePath.includes('\\') || filePath.split('/').some((s) => s === '..' || s === '.')) continue;
-    const { stdout } = await run('git', ['--git-dir', bare, 'show', `${commit}:${filePath}`], { maxBuffer: 16 * 1024 * 1024, encoding: 'buffer' as never, env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', HOME: os.tmpdir() } }).catch(() => ({ stdout: Buffer.alloc(0) as never }));
+    const { stdout } = await run('git', ['--git-dir', bare, 'show', `${commit}:${filePath}`], { maxBuffer: 16 * 1024 * 1024, encoding: 'buffer' as never, env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' } }).catch(() => ({ stdout: Buffer.alloc(0) as never }));
     const buffer = Buffer.isBuffer(stdout) ? stdout : Buffer.from(String(stdout));
     const sha256 = createHash('sha256').update(buffer).digest('hex');
     const file: RepoFile = { path: filePath, bytes: buffer.length, sha256 };
@@ -124,7 +129,10 @@ export async function readHostedPage(slug: string, page: string, ref = 'main'): 
 }
 
 /** One direct commit on main. Re-applies once on a moved head, like the GitHub path. */
-export async function commitHostedEdit(slug: string, page: string, apply: (c: string) => string, message: string): Promise<{ sha: string; page: string }> {
+export async function commitHostedEdit(slug: string, pageRaw: string, apply: (c: string) => string, message: string): Promise<{ sha: string; page: string }> {
+  let page = pageRaw;
+  while (page.startsWith('./')) page = page.slice(2);
+  if (page.startsWith('/') || page.includes('\\') || /[\r\n]/.test(page) || page.split('/').some((s) => s === '' || s === '.' || s === '..' || s.toLowerCase() === '.git') || !page.toLowerCase().endsWith('.md')) throw new ToolRefusal(`Refusing to write to ${pageRaw}: hosted pages must be repo-relative markdown outside .git.`);
   const bare = barePath(slug);
   for (let attempt = 0; attempt < 2; attempt++) {
     const headBefore = await hostedHead(slug);
@@ -168,12 +176,22 @@ export async function hostedTree(slug: string): Promise<Array<{ path: string; by
   return listing.split('\n').filter(Boolean).map((line) => { const parts = line.split(' '); return { bytes: Number(parts[2] ?? 0), path: parts.slice(3).join(' ') }; }).filter((e) => /\.md$/i.test(e.path));
 }
 
+export function parseCountObjects(out: string): number {
+  let kb = 0;
+  for (const line of out.split('\n')) {
+    const [key, value] = line.split(':');
+    if (key && ['size', 'size-pack', 'size-garbage'].includes(key.trim())) kb += Number(value?.trim() ?? 0) || 0;
+  }
+  return kb * 1024;
+}
 export async function hostedStorageBytes(slug: string): Promise<number> {
   const bare = barePath(slug);
   try { const s = await stat(bare); void s; } catch { return 0; }
   const out = await git(['--git-dir', bare, 'count-objects', '-v']).catch(() => '');
-  const size = out.split('\n').find((l) => l.startsWith('size-pack:') || l.startsWith('size:'));
-  return size ? Number(size.split(':')[1]?.trim() ?? 0) * 1024 : 0;
+  return parseCountObjects(out);
+}
+export async function removeHostedRepo(slugRaw: string): Promise<void> {
+  try { await rm(barePath(slugRaw), { recursive: true, force: true }); } catch { /* best effort */ }
 }
 
 export function hostedRepoExists(slug: string): boolean {

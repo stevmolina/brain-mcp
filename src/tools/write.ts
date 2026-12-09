@@ -14,7 +14,8 @@ import type { ToolCallContext } from './registry.js';
 import { directWriteAllowed, githubLoginForWorkosUser, requireBrain, requireBrainWriter, canWriteHostedPrincipal } from '../auth/access.js';
 import { isHosted } from '../github/store.js';
 import { workosUserId } from '../auth/workos.js';
-import { commitDirect, openPullRequest, WriteRefused, type EditPlan, type WriteResult } from '../github/write.js';
+import { assertWritablePage, commitDirect, openPullRequest, WriteRefused, type EditPlan, type WriteResult } from '../github/write.js';
+import { validatePath } from '../files/paths.js';
 import { resolveProfile } from '../profiles/index.js';
 import { appendClaim, locateClaim, readMarker, removeClaim, replaceClaim } from './edits.js';
 import { loadClaim } from './read.js';
@@ -42,10 +43,9 @@ export async function landEdit(
     if (!(await canWriteHostedPrincipal(brain, caller.workosUserId))) throw new WriteRefused(`You can read ${brain.id} but not write to it: a viewer cannot write. Ask an owner to make you an editor.`);
     const { slugOfBrainId, commitHostedEdit } = await import('../hosted/store.js');
     const { indexBrainAtCommit } = await import('../indexer/sync.js');
-    if (plan.page.includes('..') || plan.page.startsWith('/')) throw new WriteRefused(`Refusing to write outside the repo: ${plan.page}`);
-    const profile = resolveProfile(brain.profile);
-    const sourcesPrefix = `${profile.sourcesDir.replace(/\/$/, '')}/`;
-    if (plan.page === profile.sourcesDir || plan.page.startsWith(sourcesPrefix)) throw new WriteRefused(`Refusing to write to ${plan.page}: ${profile.sourcesDir}/ holds received evidence and is never written.`);
+    const page = assertWritablePage(brain, plan.page);
+    try { validatePath(page); } catch (e) { throw new WriteRefused((e as Error).message); }
+    plan = { ...plan, page };
     const slug = brain.hosted_slug ?? slugOfBrainId(brain.id);
     const { hostedStorageBytes } = await import('../hosted/store.js');
     const { loadHostedConfig } = await import('../config.js');

@@ -16,18 +16,19 @@ export interface Marker {
   session?: string | null;
 }
 
+const cleanLine = (v: string): string => v.replace(/[\r\n]+/g, ' ');
 export function renderMarker(marker: Marker): string {
   const fields: string[] = [];
-  if (marker.authority) fields.push(`authority: ${marker.authority}`);
-  if (marker.verifiedAt) fields.push(`verified_at: ${marker.verifiedAt}`);
-  if (marker.supersedes) fields.push(`supersedes: ${marker.supersedes}`);
-  if (marker.session) fields.push(`session: ${marker.session.replace(/[|]|-->/g, ' ')}`);
+  if (marker.authority) fields.push(`authority: ${cleanLine(marker.authority)}`);
+  if (marker.verifiedAt) fields.push(`verified_at: ${cleanLine(marker.verifiedAt)}`);
+  if (marker.supersedes) fields.push(`supersedes: ${cleanLine(marker.supersedes)}`);
+  if (marker.session) fields.push(`session: ${cleanLine(marker.session).replace(/[|]|-->/g, ' ')}`);
   return fields.length ? `<!-- ${fields.join(' | ')} -->` : '';
 }
 
 export function renderClaim(text: string, marker: Marker, indent = ''): string {
   const rendered = renderMarker(marker);
-  const body = `${indent}- ${text.trim()}`;
+  const body = `${indent}- ${cleanLine(text).trim()}`;
   return rendered ? `${body}\n${indent}  ${rendered}` : body;
 }
 
@@ -73,10 +74,11 @@ export function locateClaim(content: string, claimText: string, hintLine?: numbe
 /** Appends a claim under `heading`, creating the heading and page body if absent. */
 export function appendClaim(
   content: string,
-  heading: string,
+  headingRaw: string,
   text: string,
   marker: Marker,
 ): string {
+  const heading = cleanLine(headingRaw).replace(/#/g, ' ').replace(/\s+/g, ' ').trim();
   const lines = content === '' ? [] : content.split(/\r?\n/);
   const headingPattern = new RegExp(`^#{1,6}\\s+${escapeRegExp(heading)}\\s*#*\\s*$`, 'i');
 

@@ -151,26 +151,38 @@ on the next request. Limits: HOSTED_MAX_BRAINS_PER_USER,
 HOSTED_MAX_MEMBERS_PER_BRAIN, HOSTED_MAX_STORAGE_MB_PER_BRAIN and
 HOSTED_MAX_PAGE_KB. Production setup: mount the volume, set those variables,
 enable email sign-in in WorkOS AuthKit, run pnpm migrate, and schedule the
-hosted backup. With the switch off, nothing changes.
+hosted backup. The production image installs git, and HOSTED_BRAINS_DIR
+must be a mounted persistent volume so hosted repos survive a restart.
+With the switch off, nothing changes: the hosted, token and upload tools
+and routes are not registered.
 
 ## Chat upload and tokens
 
-A person can make their own token with create_my_token (MCP) or POST
+Only with the hosted switch on: a person signed in with WorkOS (not with
+a token) can make their own token with create_my_token (MCP) or POST
 /api/v1/tokens (REST), list it with list_my_tokens, and revoke it with
-revoke_my_token. The sessions CLI can then upload chats with POST
+revoke_my_token. Token-authenticated calls cannot manage tokens, members
+or brains. The sessions CLI can then upload chats with POST
 /api/v1/sessions/upload or the upload_sessions tool, with no database
-login: the owner is taken from the token, at most 50 chats and 256 KB
-per chat. The direct database mode of the CLI keeps working unchanged.
+login: the owner is taken from the caller, at most 50 chats and 256 KB
+per chat, and a scoped token cannot upload. The direct database mode of
+the CLI keeps working unchanged.
 
 ## Limits and backups
 
-RATE_LIMIT_PER_MINUTE (default 600) caps REST requests per account. Hosted
-caps are in the Hosted brains section above. Back up hosted brains with
-pnpm backup-hosted <dir> on a schedule (cron or Dokploy); with R2 set, the
-same run also uploads to the bucket. Restore with pnpm restore-hosted <dir>
-after pointing HOSTED_BRAINS_DIR at a fresh volume. The restore path is
-covered by test/hosted-backup.test.ts, which deletes the repo and the rows
-and restores both.
+RATE_LIMIT_PER_MINUTE (default 600) caps REST requests per account, and
+RATE_LIMIT_SENSITIVE_PER_MINUTE caps token creation, invites, uploads and
+brain creation on REST and MCP. MAX_TOKENS_PER_USER and
+CHAT_STORAGE_MAX_BYTES_PER_OWNER cap tokens and chat storage per person.
+Hosted caps are in the Hosted brains section above. Back up hosted brains
+with pnpm backup-hosted <dir> on a schedule (cron or Dokploy); with R2
+set, the same run also uploads to R2_BACKUP_BUCKET (else R2_BUCKET) under
+_backups/<date>/, a prefix no brain id can claim. Restore with
+pnpm restore-hosted <dir> or pnpm restore-hosted --from-r2 <date> into an
+empty database with HOSTED_BRAINS_DIR on a fresh volume; it reindexes and
+restores token rows. The restore path is covered by
+test/hosted-backup.test.ts, which deletes the repo and the rows and
+restores both.
 
 ### Pokebots sign-in
 

@@ -236,10 +236,11 @@ export function mountWeb(app: express.Express, web: WebConfig, verifier: OAuthTo
     res.status(201).json({ brain: result.brain.id, commit: result.commit, pages: result.pages, claims: result.claims });
   }));
   api.get('/brains/members', route(async (req, res, userId) => {
-    const { requireBrain } = await import('../auth/access.js');
+    const { requireBrain, hostedRole } = await import('../auth/access.js');
     const { listMembers, listInvites } = await import('../hosted/members.js');
     const brain = await requireBrain(userId, str(req.query.brain));
-    res.json({ brain: brain.id, members: await listMembers(brain.id), invites: await listInvites(brain.id) });
+    const isOwner = brain.owner_workos_user_id === userId || (await hostedRole(brain, userId)) === 'owner';
+    res.json({ brain: brain.id, members: await listMembers(brain.id), invites: isOwner ? await listInvites(brain.id) : [] });
   }));
   api.post('/brains/invite', route(async (req, res, userId) => {
     const { requireBrainOwner } = await import('../auth/access.js');

@@ -45,5 +45,8 @@ describe('chat upload', () => {
     await expect(uploadSessions('user_upload_owner', Array.from({ length: 51 }, (_, i) => ({ source: 'uploadtest', id: `c${i}`, turns: [{ role: 'user', text: 'x' }] })))).rejects.toThrow(/50/);
     await expect(uploadSessions('user_upload_owner', [{ source: 'uploadtest', id: 'big', turns: [{ role: 'user', text: 'x'.repeat(300_000) }] }])).rejects.toThrow(/byte limit/);
     await expect(uploadSessions('user_intruder', [{ source: 'uploadtest', id: 'chat-1', turns: [{ role: 'user', text: 'steal' }] }])).rejects.toThrow(/another account/);
+    // Finding 5: field length caps on upload.
+    await expect(uploadSessions('user_upload_owner', [{ source: 'uploadtest', id: 'long-title', title: 'x'.repeat(501), turns: [{ role: 'user', text: 'hi' }] }])).rejects.toThrow(/too long/);
+    await expect(uploadSessions('user_upload_owner', [{ source: 'uploadtest', id: 'long-role', turns: [{ role: 'r'.repeat(33), text: 'hi' }] }])).rejects.toThrow(/too long/);
   });
 });

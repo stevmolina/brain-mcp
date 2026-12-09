@@ -44,8 +44,13 @@ export interface BrainAuthInfo extends AuthInfo {
     workosUserId: string;
     sessionId?: string;
     organizationId?: string;
+    viaToken?: boolean;
   };
 }
+export function viaToken(auth: AuthInfo | undefined): boolean {
+  return (auth?.extra as { viaToken?: boolean } | undefined)?.viaToken === true;
+}
+export function isTokenAuthenticated(auth: AuthInfo | undefined): boolean { return viaToken(auth); }
 
 /**
  * `allowPokebots` and `allowAccessTokens` are for the MCP and REST endpoints
@@ -75,7 +80,7 @@ export function createTokenVerifier({ allowPokebots = false, allowAccessTokens =
           // expiry costs nothing and satisfies the bearer middleware.
           expiresAt: Math.floor(Date.now() / 1000) + 300,
           resource: new URL(config.mcpResourceUrl),
-          extra: { workosUserId: principal },
+          extra: { workosUserId: principal, viaToken: true },
         };
       }
 

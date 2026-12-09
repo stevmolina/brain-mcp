@@ -227,12 +227,20 @@ export async function accessibleBrains(principal: string): Promise<BrainRow[]> {
   const workosUserId = caller.userId;
   const login = await githubLoginForWorkosUser(workosUserId);
   const { rows } = await db().query<BrainRow>('select * from brains order by id');
+  // One membership query for every hosted brain, plus one invite sweep.
+  let memberRoles = new Map<string, Role>();
+  if (hostedEnabled() && !isScopedPrincipal(principal) && !isPokebotsPrincipal(principal)) {
+    const email = await verifiedEmailOf(workosUserId).catch(() => null);
+    if (email) await acceptInvitesFor(workosUserId, email);
+    const { rows: ms } = await db().query<{ brain_id: string; role: Role }>('select brain_id, role from brain_members where user_id = $1', [workosUserId]);
+    memberRoles = new Map(ms.map((m) => [m.brain_id, m.role]));
+  }
   const allowed: BrainRow[] = [];
   for (const brain of rows) {
     if (caller.allow && !caller.allow.has(brain.id)) continue;
     if (isHosted(brain)) {
       if (!hostedEnabled()) continue;
-      if (brain.owner_workos_user_id === workosUserId || (await canReadHosted(brain, workosUserId))) allowed.push(brain);
+      if (brain.owner_workos_user_id === workosUserId || memberRoles.has(brain.id)) allowed.push(brain);
       continue;
     }
     if (brain.owner_workos_user_id === workosUserId || (await canReadBrain(brain, login))) {

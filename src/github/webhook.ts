@@ -87,7 +87,7 @@ export async function handleGithubWebhook(req: Request, res: Response): Promise<
   }
 
   const { rows } = await db().query<BrainRow>(
-    'select * from brains where repo_owner = $1 and repo_name = $2',
+    "select * from brains where repo_owner = $1 and repo_name = $2 and kind = 'github'",
     [owner, name],
   );
   const brain = rows[0];
