@@ -59,6 +59,7 @@ export async function restoreHostedFromDir(dir: string, opts: { forceEmptyTarget
   // live table revives it. Refuse unless forced; forced means replace.
   let sessionsDbFn: (( ) => import('pg').Pool) | null = null;
   let sessionsOn = false;
+  let skipTokens = false;
   try {
     const mod = await import('../sessions/db.js');
     sessionsOn = mod.sessionsEnabled();
@@ -67,12 +68,17 @@ export async function restoreHostedFromDir(dir: string, opts: { forceEmptyTarget
   if (sessionsOn && sessionsDbFn) {
     try {
       const { rows: tc } = await sessionsDbFn().query<{ n: string }>('select count(*) as n from brain_mcp.access_tokens');
-      if (Number(tc[0]!.n) > 0 && !force) throw new ToolRefusal('Refusing to restore access tokens into a non-empty tokens table: a token revoked after the backup would come back. Empty the tokens table or pass --force-empty-target to replace it.');
-      if (Number(tc[0]!.n) > 0 && force) await sessionsDbFn().query('delete from brain_mcp.access_tokens');
+      // A live tokens table is never written to, even when forced: a token revoked after the
+      // backup would come back, and tokens made since would be lost. Users make new ones.
+      if (Number(tc[0]!.n) > 0) skipTokens = true;
     } catch (e) { if (e instanceof ToolRefusal) throw e; /* no tokens table yet: nothing to protect */ }
   }
   const raw = JSON.parse(await readFile(path.join(dir, 'membership.json'), 'utf8')) as { manifest: BackupManifest; brains: Array<Record<string, unknown>> };
   await mkdir(config.dir, { recursive: true });
+  for (const entry of raw.manifest.brains) {
+    const bare = path.join(config.dir, `${entry.slug}.git`);
+    if (existsSync(bare)) throw new ToolRefusal(`Refusing to restore ${entry.id}: a repo already exists at ${bare}. Move it away first so restore does not silently keep the wrong repo.`);
+  }
   const gitEnv = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' };
   let members = 0;
   const restoredBrains: Array<Record<string, unknown>> = [];
@@ -100,7 +106,7 @@ export async function restoreHostedFromDir(dir: string, opts: { forceEmptyTarget
   let tokens = 0;
   try {
     const { sessionsDb, sessionsEnabled } = await import('../sessions/db.js');
-    if (sessionsEnabled()) {
+    if (sessionsEnabled() && !skipTokens) {
       for (const token of (raw.manifest.access_tokens ?? []) as Array<Record<string, unknown>>) {
         if (!token.token_hash) continue;
         await sessionsDb().query('insert into brain_mcp.access_tokens (id, token_hash, workos_user_id, name, brains, created_at) values ($1,$2,$3,$4,$5,$6) on conflict (id) do nothing', [token.id, token.token_hash, token.workos_user_id, token.name, token.brains, token.created_at]);

@@ -69,7 +69,7 @@ export function mountWeb(app: express.Express, web: WebConfig, verifier: OAuthTo
 
   const api = express.Router();
   api.use((req, res, next) => {
-    const p = req.path.toLowerCase();
+    const p = req.path.toLowerCase().replace(/\/+$/, '') || '/';
     if (p === '/brains' || p.startsWith('/brains/invite') || p.startsWith('/brains/members')) {
       const uid = webUser(req, web) ?? req.ip ?? 'unknown';
       const verdict = checkRate(`web:${uid}:${p}`);

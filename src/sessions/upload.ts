@@ -35,6 +35,9 @@ export async function uploadSessions(owner: string, items: UploadItem[]): Promis
     const body0 = item.turns.map((t) => t.text).join('\n');
     if (Buffer.byteLength(body0, 'utf8') > MAX_SESSION_BYTES) throw new ToolRefusal(`Chat ${item.id} is over the ${MAX_SESSION_BYTES} byte limit.`);
   }
+  const lastById = new Map<string, UploadItem>();
+  for (const item of items) lastById.set(`${item.source}\u0000${item.id}`, item);
+  items = [...lastById.values()];
   const quota = maxChatStorageBytesPerOwner();
   const client = await sessionsDb().connect();
   try {

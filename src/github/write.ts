@@ -71,12 +71,14 @@ export function assertWritablePage(brain: BrainRow, page: string): string {
   if (page.includes('\\') || /[\r\n]/.test(page)) throw new WriteRefused(`Refusing to write outside the repo: ${page}`);
   let normalized = page;
   while (normalized.startsWith('./')) normalized = normalized.slice(2);
+  const isHosted = brain.kind === 'hosted' || (brain.id?.startsWith('hosted/') ?? false);
+  // GitHub brains have always accepted a leading slash and stripped it; hosted brains refuse it.
+  if (normalized.startsWith('/') && !isHosted) normalized = normalized.replace(/^\/+/, '');
   if (normalized.startsWith('/')) throw new WriteRefused(`Refusing to write outside the repo: ${page}`);
   const segments = normalized.split('/');
   if (segments.some((s) => s === '' || s === '.' || s === '..')) throw new WriteRefused(`Refusing to write outside the repo: ${page}`);
   if (segments.some((s) => s.toLowerCase() === '.git')) throw new WriteRefused(`Refusing to write into .git: ${page}`);
-  const isHostedBrain = brain.kind === 'hosted' || (brain.id?.startsWith('hosted/') ?? false);
-  const mdOk = isHostedBrain ? normalized.toLowerCase().endsWith('.md') : normalized.endsWith('.md');
+  const mdOk = isHosted ? normalized.toLowerCase().endsWith('.md') : normalized.endsWith('.md');
   if (!mdOk) throw new WriteRefused(`Claims live in markdown; refusing to write ${page}`);
   const sourcesPrefix = `${profile.sourcesDir.replace(/\/$/, '')}/`.toLowerCase();
   const lower = normalized.toLowerCase();
