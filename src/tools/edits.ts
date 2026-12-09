@@ -3,6 +3,7 @@
  * every write tool's behaviour is testable without touching GitHub.
  */
 import { normalizeClaimText } from '../indexer/parse.js';
+import { sanitizeClaimValue } from '../github/write.js';
 
 const LIST_ITEM = /^(\s*)(?:[-*+]|\d+[.)])\s+/;
 const MARKER = /<!--\s*[\s\S]*?\s*-->/;
@@ -16,13 +17,14 @@ export interface Marker {
   session?: string | null;
 }
 
-const cleanLine = (v: string): string => v.replace(/[\r\n]+/g, ' ');
+const cleanLine = (v: string): string => v.replace(/[\r\n]+/g, ' ').replace(/[\u0000-\u001f\u007f]/g, ' ');
+const markerValue = (v: string): string => sanitizeClaimValue(cleanLine(v));
 export function renderMarker(marker: Marker): string {
   const fields: string[] = [];
-  if (marker.authority) fields.push(`authority: ${cleanLine(marker.authority)}`);
-  if (marker.verifiedAt) fields.push(`verified_at: ${cleanLine(marker.verifiedAt)}`);
-  if (marker.supersedes) fields.push(`supersedes: ${cleanLine(marker.supersedes)}`);
-  if (marker.session) fields.push(`session: ${cleanLine(marker.session).replace(/[|]|-->/g, ' ')}`);
+  if (marker.authority) fields.push(`authority: ${markerValue(marker.authority)}`);
+  if (marker.verifiedAt) fields.push(`verified_at: ${markerValue(marker.verifiedAt)}`);
+  if (marker.supersedes) fields.push(`supersedes: ${markerValue(marker.supersedes)}`);
+  if (marker.session) fields.push(`session: ${markerValue(marker.session).replace(/\|/g, ' ')}`);
   return fields.length ? `<!-- ${fields.join(' | ')} -->` : '';
 }
 
@@ -78,7 +80,7 @@ export function appendClaim(
   text: string,
   marker: Marker,
 ): string {
-  const heading = cleanLine(headingRaw).replace(/#/g, ' ').replace(/\s+/g, ' ').trim();
+  const heading = headingRaw.replace(/[\r\n\u0000-\u001f\u007f]+/g, ' ').trim();
   const lines = content === '' ? [] : content.split(/\r?\n/);
   const headingPattern = new RegExp(`^#{1,6}\\s+${escapeRegExp(heading)}\\s*#*\\s*$`, 'i');
 

@@ -75,7 +75,9 @@ export function assertWritablePage(brain: BrainRow, page: string): string {
   const segments = normalized.split('/');
   if (segments.some((s) => s === '' || s === '.' || s === '..')) throw new WriteRefused(`Refusing to write outside the repo: ${page}`);
   if (segments.some((s) => s.toLowerCase() === '.git')) throw new WriteRefused(`Refusing to write into .git: ${page}`);
-  if (!normalized.toLowerCase().endsWith('.md')) throw new WriteRefused(`Claims live in markdown; refusing to write ${page}`);
+  const isHostedBrain = brain.kind === 'hosted' || (brain.id?.startsWith('hosted/') ?? false);
+  const mdOk = isHostedBrain ? normalized.toLowerCase().endsWith('.md') : normalized.endsWith('.md');
+  if (!mdOk) throw new WriteRefused(`Claims live in markdown; refusing to write ${page}`);
   const sourcesPrefix = `${profile.sourcesDir.replace(/\/$/, '')}/`.toLowerCase();
   const lower = normalized.toLowerCase();
   if (lower === profile.sourcesDir.toLowerCase() || lower.startsWith(sourcesPrefix)) {

@@ -19,7 +19,7 @@ export function claimsPokebotsIssuer(token: string): boolean {
 export function createPokebotsVerifier(publicKeyPem: string | undefined, workosIssuer: string) {
   let key: Awaited<ReturnType<typeof importSPKI>> | undefined;
 
-  return async (token: string): Promise<{ principal: string; expiresAt: number }> => {
+  return async (token: string): Promise<{ principal: string; expiresAt: number; delegated: boolean }> => {
     try {
       if (!publicKeyPem) throw new Error();
       key ??= await importSPKI(publicKeyPem.replace(/\\n/g, '\n').trim(), 'RS256');
@@ -45,7 +45,7 @@ export function createPokebotsVerifier(publicKeyPem: string | undefined, workosI
         throw new Error();
       }
 
-      return { principal: linked ?? sub, expiresAt: exp };
+      return { principal: linked ?? sub, expiresAt: exp, delegated: linked !== undefined };
     } catch {
       throw new OAuthError('invalid_token', 'Invalid Pokebots integration token');
     }

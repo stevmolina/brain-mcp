@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { ToolRegistrar } from './registry.js';
-import { workosUserId, viaToken } from '../auth/workos.js';
+import { workosUserId, viaToken, isDelegated } from '../auth/workos.js';
 import { hostedEnabled } from '../config.js';
 import { isPokebotsPrincipal } from '../auth/pokebots.js';
 import { isScopedPrincipal, createAccessToken, listAccessTokens, revokeAccessToken } from '../auth/tokens.js';
@@ -9,11 +9,10 @@ import { uploadSessions } from '../sessions/upload.js';
 import { handling, textResult, ToolRefusal } from './shared.js';
 
 export function requireRealSignIn(principal: string, auth?: unknown): void {
-  void auth;
-  if (isScopedPrincipal(principal) || isPokebotsPrincipal(principal)) throw new ToolRefusal('Only a person signed in with their own account can do this. Sign in first.');
+  if (isDelegated(auth as never) || viaToken(auth as never) || isScopedPrincipal(principal) || isPokebotsPrincipal(principal)) throw new ToolRefusal('Only a person signed in with their own account can do this. Sign in first.');
 }
 function person(principal: string, auth?: unknown): void {
-  if (viaToken(auth as never) || isScopedPrincipal(principal) || isPokebotsPrincipal(principal)) throw new ToolRefusal('Only a person signed in with their own account can manage their tokens. Sign in first.');
+  if (isDelegated(auth as never) || viaToken(auth as never) || isScopedPrincipal(principal) || isPokebotsPrincipal(principal)) throw new ToolRefusal('Only a person signed in with their own account can manage their tokens. Sign in first.');
 }
 export function maxTokensPerUser(): number { const n = Number(process.env.MAX_TOKENS_PER_USER || '20'); return Number.isFinite(n) && n > 0 ? n : 20; }
 
@@ -27,7 +26,9 @@ export function registerTokenTools(server: ToolRegistrar): void {
   }, handling(async (args, mcp) => {
     const principal = workosUserId(mcp.http?.authInfo); person(principal, mcp.http?.authInfo);
     if ((await listAccessTokens(principal)).length >= maxTokensPerUser()) throw new ToolRefusal(`You already have ${maxTokensPerUser()} access tokens, the limit. Revoke one first.`);
-    const { id, token } = await createAccessToken({ workosUserId: principal, name: args.name, brains: args.brains ?? null });
+    let created: { id: string; token: string };
+    try { created = await createAccessToken({ workosUserId: principal, name: args.name, brains: args.brains ?? null, maxTokens: maxTokensPerUser() }); } catch (e) { if (e instanceof Error && /access tokens, the limit/.test(e.message)) throw new ToolRefusal(e.message); throw e; }
+    const { id, token } = created;
     return textResult(`Created token ${id}. Store this value now; it is shown once:\n\n${token}`, { id, token });
   }));
 

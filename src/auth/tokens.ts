@@ -45,18 +45,30 @@ export async function createAccessToken(input: {
   workosUserId: string;
   name: string;
   brains?: string[] | null;
+  maxTokens?: number;
 }): Promise<{ id: string; token: string }> {
   if (!/^user_[A-Za-z0-9]+$/.test(input.workosUserId)) throw new Error('workos user id must look like user_...');
-  // Only a missing list means "every brain". An empty one is a mistake (an
-  // unset variable, a stray comma) and must never widen to full access.
   if (input.brains && !input.brains.some((b) => b.trim())) throw new Error('brains is empty: name at least one, or leave it out for every brain');
   const brains = input.brains ? [...new Set(input.brains.map((b) => b.trim()).filter(Boolean))] : null;
   const id = `tok_${randomBytes(6).toString('hex')}`;
   const token = `${TOKEN_PREFIX}${randomBytes(32).toString('base64url')}`;
-  await sessionsDb().query(
-    `insert into brain_mcp.access_tokens (id, token_hash, workos_user_id, name, brains) values ($1, $2, $3, $4, $5)`,
-    [id, hashToken(token), input.workosUserId, input.name, brains],
-  );
+  const client = await sessionsDb().connect();
+  try {
+    await client.query('begin');
+    await client.query('select pg_advisory_xact_lock(hashtext($1))', [`access-token:${input.workosUserId}`]);
+    if (input.maxTokens !== undefined) {
+      const { rows } = await client.query<{ n: string }>('select count(*) as n from brain_mcp.access_tokens where workos_user_id = $1', [input.workosUserId]);
+      if (Number(rows[0]!.n) >= input.maxTokens) throw new Error(`You already have ${input.maxTokens} access tokens, the limit. Revoke one first.`);
+    }
+    await client.query(
+      `insert into brain_mcp.access_tokens (id, token_hash, workos_user_id, name, brains) values ($1, $2, $3, $4, $5)`,
+      [id, hashToken(token), input.workosUserId, input.name, brains],
+    );
+    await client.query('commit');
+  } catch (error) {
+    await client.query('rollback').catch(() => undefined);
+    throw error;
+  } finally { client.release(); }
   return { id, token };
 }
 
