@@ -22,6 +22,7 @@ import type { BrainRow } from '../types.js';
 
 export interface BrainSummary {
   id: string;
+  kind?: string;
   repo: string;
   default_branch: string;
   last_indexed_commit: string | null;
@@ -30,6 +31,7 @@ export interface BrainSummary {
 
 export function brainSummary(brain: BrainRow): BrainSummary {
   return {
+    kind: brain.kind ?? (brain.id.startsWith('hosted/') ? 'hosted' : 'github'),
     id: brain.id,
     repo: `${brain.repo_owner}/${brain.repo_name}`,
     default_branch: brain.default_branch,

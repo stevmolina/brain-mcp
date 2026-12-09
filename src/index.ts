@@ -23,7 +23,7 @@ import {
   requireBearerAuth,
 } from '@modelcontextprotocol/express';
 import { NodeStreamableHTTPServerTransport } from '@modelcontextprotocol/node';
-import { loadConfig, loadWebConfig } from './config.js';
+import { loadConfig, loadWebConfig, hostedEnabled } from './config.js';
 import { authorizationServerMetadata, createTokenVerifier } from './auth/workos.js';
 import { Forbidden } from './auth/access.js';
 import { handleGithubWebhook } from './github/webhook.js';
@@ -150,7 +150,7 @@ export async function createApp(): Promise<express.Express> {
   // as a browser client. Only when the sessions database and a cookie secret
   // are both configured; otherwise the server is exactly as before.
   const web = loadWebConfig();
-  if (web && sessionsEnabled()) mountWeb(app, web, createTokenVerifier(), landingRoot());
+  if (web && (sessionsEnabled() || hostedEnabled())) mountWeb(app, web, createTokenVerifier(), landingRoot());
 
   // After every API and discovery route, so a file in site/ cannot shadow
   // /mcp, /healthz, /readyz, /webhooks/github, or the OAuth documents.

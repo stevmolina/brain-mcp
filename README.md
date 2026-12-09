@@ -139,6 +139,20 @@ throwaway PostgreSQL database in `DATABASE_URL` and the placeholder auth setting
 shown in `.github/workflows/test.yml`. REST tests sign local JWTs and supply a
 test JWKS. GitHub and R2 adapters are test doubles; no client repo is changed.
 
+## Hosted brains
+
+With HOSTED_BRAINS_ENABLED=true and HOSTED_BRAINS_DIR set to a folder on a
+persistent volume, a signed-in user with no GitHub account can create a
+hosted brain with create_brain (MCP), POST /api/v1/brains/hosted (REST), or
+the /brains web page. The brain is a bare git repo on that volume; writes
+commit directly to the default branch. Owners invite members by email with
+invite_member; a viewer reads, an editor writes, and removal takes effect
+on the next request. Limits: HOSTED_MAX_BRAINS_PER_USER,
+HOSTED_MAX_MEMBERS_PER_BRAIN, HOSTED_MAX_STORAGE_MB_PER_BRAIN and
+HOSTED_MAX_PAGE_KB. Production setup: mount the volume, set those variables,
+enable email sign-in in WorkOS AuthKit, run pnpm migrate, and schedule the
+hosted backup. With the switch off, nothing changes.
+
 ### Pokebots sign-in
 
 Set `POKEBOTS_INTEGRATION_PUBLIC_KEY` to the account API's public RSA PEM to

@@ -422,6 +422,20 @@ These events arrive only if the App subscribes to them: the App's event list mus
 include Installation and Installation repositories, which is a setting in the App's
 GitHub page, not in this repo.
 
+## Hosted brains (off by default)
+
+A hosted brain is a bare git repo under HOSTED_BRAINS_DIR on a persistent
+volume, with id hosted/<slug>. Claims stay rebuildable from git. Members and
+invites are not: they live in brain_members and brain_invites in the brain
+database and are covered by the hosted backup. Roles are owner, editor and
+viewer. An invite grants access only to a signed-in user whose verified
+WorkOS email matches, checked on every request, so removal is immediate.
+Scoped tokens and Pokebots principals cannot write or manage members.
+GitHub brains keep GitHub as their only permission list. Turn it on with
+HOSTED_BRAINS_ENABLED=true plus the limits in README. Production also needs
+a persistent volume at HOSTED_BRAINS_DIR, WorkOS email sign-in enabled, and
+the backup schedule running.
+
 ## Open, deliberately
 
 - **No embedding provider.** Sending tenant text to an outside embedding API

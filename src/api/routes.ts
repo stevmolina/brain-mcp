@@ -31,6 +31,11 @@ export const endpoints = [
   ['get', '/shares', 'list_my_shares'],
   ['get', '/shares/received', 'list_shared_with_me'],
   ['post', '/shares/revoke', 'revoke_share'],
+  ['post', '/brains/hosted', 'create_brain'],
+  ['post', '/brains/hosted/invite', 'invite_member'],
+  ['get', '/brains/hosted/members', 'list_members'],
+  ['post', '/brains/hosted/members/role', 'change_member_role'],
+  ['post', '/brains/hosted/members/remove', 'remove_member'],
   ['get', '/brains/overview', 'brain_overview'],
   ['get', '/pages/get', 'read_page'],
 ] as const;

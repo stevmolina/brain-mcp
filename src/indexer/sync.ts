@@ -7,8 +7,8 @@
  */
 import { createHash } from 'node:crypto';
 import picomatch from 'picomatch';
-import { installationOctokit } from '../github/app.js';
-import { fetchRepoFiles, lastCommitPerPath, type PageCommit, type RepoFile } from '../github/repo.js';
+import { storeFor } from '../github/store.js';
+import type { PageCommit, RepoFile } from '../github/repo.js';
 import { resolveProfile } from '../profiles/index.js';
 import { withTransaction } from '../db/client.js';
 import { parsePage, type ParsedClaim } from './parse.js';
@@ -49,13 +49,9 @@ export function parseSourceManifest(content: string): Map<string, { origin: stri
 
 export async function indexBrainAtCommit(brain: BrainRow, commit: string): Promise<IndexResult> {
   const startedAt = Date.now();
-  if (!brain.installation_id) {
-    throw new Error(`Brain ${brain.id} has no GitHub App installation; cannot index.`);
-  }
-
   const profile = resolveProfile(brain.profile);
-  const octokit = await installationOctokit(brain.installation_id);
-  const files = await fetchRepoFiles(octokit, brain.repo_owner, brain.repo_name, commit);
+  const store = storeFor(brain);
+  const files = await store.filesAt(brain, commit);
 
   const isIncluded = picomatch(profile.include, { dot: false });
   const isExcluded = picomatch(profile.exclude, { dot: true });
@@ -81,7 +77,7 @@ export async function indexBrainAtCommit(brain: BrainRow, commit: string): Promi
   // Outside the transaction (network), and never fatal: undated beats unindexed.
   let pageDates = new Map<string, PageCommit>();
   try {
-    pageDates = await lastCommitPerPath(octokit, brain.repo_owner, brain.repo_name, commit, pages.map((p) => p.path));
+    pageDates = await store.pageDates(brain, commit, pages.map((p) => p.path));
   } catch (error) {
     console.error(JSON.stringify({ level: 'warn', at: 'index.pageDates', brain: brain.id, message: String(error) }));
   }

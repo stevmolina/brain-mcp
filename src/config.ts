@@ -91,6 +91,38 @@ export const R2_ENV = ['R2_ACCOUNT_ID', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KE
  * no R2 env the file tools are simply not registered and the server still
  * starts. Read separately from loadConfig so the upload script needs only these.
  */
+/** Hosted brains: bare repos on disk plus DB membership. Off by default. */
+export interface HostedConfig {
+  dir: string;
+  maxBrainsPerUser: number;
+  maxMembersPerBrain: number;
+  maxStorageMbPerBrain: number;
+  maxPageKb: number;
+}
+
+export function hostedEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.HOSTED_BRAINS_ENABLED === 'true';
+}
+
+export function loadHostedConfig(env: NodeJS.ProcessEnv = process.env): HostedConfig | null {
+  if (!hostedEnabled(env)) return null;
+  const dir = env.HOSTED_BRAINS_DIR;
+  if (!dir) throw new Error('HOSTED_BRAINS_DIR is required when HOSTED_BRAINS_ENABLED=true');
+  return {
+    dir,
+    maxBrainsPerUser: Number(env.HOSTED_MAX_BRAINS_PER_USER || '5'),
+    maxMembersPerBrain: Number(env.HOSTED_MAX_MEMBERS_PER_BRAIN || '50'),
+    maxStorageMbPerBrain: Number(env.HOSTED_MAX_STORAGE_MB_PER_BRAIN || '100'),
+    maxPageKb: Number(env.HOSTED_MAX_PAGE_KB || '1024'),
+  };
+}
+
+export const HOSTED_PREFIX = 'hosted/';
+
+export function isHostedBrainId(id: string): boolean {
+  return id.startsWith(HOSTED_PREFIX);
+}
+
 export function loadR2Config(env: NodeJS.ProcessEnv = process.env): R2Config | null {
   const [accountId, accessKeyId, secretAccessKey, bucket] = R2_ENV.map((name) => env[name]);
   if (!accountId || !accessKeyId || !secretAccessKey || !bucket) return null;

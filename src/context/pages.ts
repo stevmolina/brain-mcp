@@ -73,6 +73,14 @@ export function clearPageCache(): void {
 
 async function fetchPage(brain: BrainRow, path: string): Promise<BrainPage | null> {
   let value: BrainPage | null = null;
+  if (brain.kind === 'hosted' || brain.id.startsWith('hosted/')) {
+    const { slugOfBrainId, readHostedPage } = await import('../hosted/store.js');
+    const slug = brain.hosted_slug ?? slugOfBrainId(brain.id);
+    const page = await readHostedPage(slug, path, brain.default_branch);
+    if (!page.sha) return null;
+    const updated = await pageDate(brain, path, async () => null);
+    return { path, text: page.content, updated_at: updated, url: `brain://${brain.id}/${path}` };
+  }
   if (brain.installation_id) {
     const github = await installationOctokit(brain.installation_id);
     const repo = { owner: brain.repo_owner, repo: brain.repo_name };
