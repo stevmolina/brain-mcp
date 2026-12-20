@@ -6,7 +6,7 @@ Agent Brain is a shared memory for a team. Notes live in your own git repo as pl
 
 The Free plan is $0: your notes, any agent, a source on every answer, and your git repo. The Team plan is USD 10/month: shared memory, and a record of who changed what.
 
-Made by Steven Molina, Forward Deployed AI Engineer (https://stevmolina.com).
+Made by Steven Molina, Forward Deployed AI Engineer (https://stevemolina.com).
 
 Sibling products: Agent Computer (https://computer.mcpbox.dev) and Agent Sessions (https://sessions.mcpbox.dev).
 
@@ -15,7 +15,7 @@ Sibling products: Agent Computer (https://computer.mcpbox.dev) and Agent Session
 - [Agent Brain](https://brain.mcpbox.dev/): product home
 - [Agent Computer](https://computer.mcpbox.dev): a computer your AI can use
 - [Agent Sessions](https://sessions.mcpbox.dev): one memory for every coding agent
-- [Steven Molina](https://stevmolina.com): Forward Deployed AI Engineer
+- [Steven Molina](https://stevemolina.com): Forward Deployed AI Engineer
 
 ## Connect
 

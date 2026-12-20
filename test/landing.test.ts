@@ -45,7 +45,7 @@ describe('GET /', () => {
     expect(html).toContain('<link rel="canonical" href="https://brain.mcpbox.dev/">');
     expect(html).toContain('https://computer.mcpbox.dev');
     expect(html).toContain('https://sessions.mcpbox.dev');
-    expect(html).toContain('href="https://stevmolina.com">Made by');
+    expect(html).toContain('href="https://stevemolina.com">Made by');
     expect(html).toContain('>Agent Computer</a>');
     expect(html).toContain('>Agent Sessions</a>');
     expect(html).toContain('href="#guide"');
@@ -61,7 +61,7 @@ describe('GET /', () => {
         '@type': 'Person',
         name: 'Steven Molina',
         jobTitle: 'Forward Deployed AI Engineer',
-        url: 'https://stevmolina.com',
+        url: 'https://stevemolina.com',
         sameAs: [
           'https://x.com/stev_molina',
           'https://www.linkedin.com/in/steven-ml',
@@ -101,7 +101,7 @@ describe('GET /', () => {
     const llmsText = await llms.text();
     expect(llmsText).toContain('# Agent Brain');
     expect(llmsText).toContain('USD 10/month');
-    expect(llmsText).toContain('Steven Molina, Forward Deployed AI Engineer (https://stevmolina.com)');
+    expect(llmsText).toContain('Steven Molina, Forward Deployed AI Engineer (https://stevemolina.com)');
     expect(llmsText).toContain('Agent Computer (https://computer.mcpbox.dev)');
     expect(llmsText).toContain('Agent Sessions (https://sessions.mcpbox.dev)');
   });
