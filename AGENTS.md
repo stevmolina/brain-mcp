@@ -10,7 +10,7 @@ names, no fixed page names and no house conventions.
 1. **No tenant data in this repo.** No client names, no brain content, no fixtures
    copied out of a real brain, no ids that identify an engagement. Tests use
    invented brains. If you need a real example, point at the live brain by id.
-2. **The database is always rebuildable from git.** Every row in Neon is derived.
+2. **The database is always rebuildable from git.** Every row in Postgres is derived.
    The test for a new column: if it cannot be regenerated from a commit, it belongs
    in markdown instead, not here.
 3. **Writes produce a pull request, unless the owner opted in.** A brain whose
@@ -39,9 +39,9 @@ brain repo (markdown in git)  -- the truth
      | push webhook
 INDEXER   src/indexer/        -- parses claims; full rebuild per push, no diffing
      |
-NEON      db/migrations/      -- searchable copy; drop it, rebuild it, lose nothing
+POSTGRES  db/migrations/      -- searchable copy; drop it, rebuild it, lose nothing
      |
-MCP       src/index.ts        -- reads from Neon, writes to git as a branch + PR
+MCP       src/index.ts        -- reads from Postgres, writes to git as a branch + PR
                                  (or a direct commit for an opted-in owner)
 ```
 
@@ -154,14 +154,19 @@ so a cold first call lost its context without a trace. Three changes:
   login (keeping the old answer if the refresh fails), the token signing keys
   and the sessions column check. Pool idle timeouts are unchanged: the 20 s query
   keeps one connection of each pool hot.
-- **Neon is not kept awake all month.** The brain database is on Neon, billed
-  while awake: a query every 20 s would be about 182 compute-hours a month, and
-  the project used 17 in November (the sessions database already ran out of free
-  compute once). So the warmer queries Neon only for `WARM_DB_MINUTES` (default
-  30) after the last MCP or REST request. After that Neon sleeps as before and
-  the first call of the next burst pays its wake-up (about 1.6 s). The steps that
-  do not touch Neon run for `WARM_ACTIVE_MINUTES` (default 720). `WARM_INTERVAL_MS=0`
-  turns the warmer off.
+- **The brain database is on Contabo Postgres since 2026-12-21** (`pg-eu.stevmolina.com`,
+  database `brain`, role `brain_app`, in the same server as the sessions database;
+  runbook in `srv-stacks`, branch `contabo`, `sessions-db/README.md`). It was on
+  Neon, billed while awake: with `WARM_DB_MINUTES` at 30 and agents calling all
+  day, it stayed awake 440 hours in December and hit the free quota, which took
+  every brain lookup down. Production now sets `WARM_DB_MINUTES=720`, since an
+  awake database costs nothing there. If it ever returns to a database billed by
+  awake time, lower that first. The old URL is in Doppler as `NEON_DATABASE_URL`.
+  `WARM_ACTIVE_MINUTES` (default 720) covers the steps that do not touch it, and
+  `WARM_INTERVAL_MS=0` turns the warmer off.
+- **Not everything is rebuildable from git:** the `brains` rows (owner, profile) and
+  hosted members and invites are not. The daily dump on Contabo covers them, with
+  a copy in R2 under `_backups/brain-db/<date>/`.
 
 `test/warm.test.ts` holds the cache and the loop, with fakes.
 
@@ -200,7 +205,7 @@ while scoped to brain-B and asserts nothing leaks. Keep it passing.
 
 Each brain also has a private file space for inputs that are not markdown (a
 spreadsheet a client sent, an export). It lives in one Cloudflare R2 bucket owned
-by the service, never in the brain repo and never in Neon.
+by the service, never in the brain repo and never in Postgres.
 
 - Object key is `<brain id>/<relative path>`, e.g. `owner/repo/inputs/2026-09-01-x.xlsx`.
   Only brain ids of the form `owner/repo` get a file space, so the first two

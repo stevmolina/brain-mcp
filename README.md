@@ -10,9 +10,9 @@ brain repo (markdown in git)  -- the truth
      | push webhook
 INDEXER                       -- full rebuild per push, no incremental diffing
      |
-NEON                          -- searchable copy; drop it, rebuild it, lose nothing
+POSTGRES                      -- searchable copy; drop it, rebuild it, lose nothing
      |
-MCP SERVER                    -- reads from Neon, writes to git (a PR, or a direct commit for an opted-in owner)
+MCP SERVER                    -- reads from Postgres, writes to git (a PR, or a direct commit for an opted-in owner)
 ```
 
 Reads come from the copy because it's fast. Writes go to the truth because it's
